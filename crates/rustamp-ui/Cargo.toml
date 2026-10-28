@@ -1,0 +1,19 @@
+[package]
+name = "rustamp-ui"
+description = "Pixel-exact software renderer and window shell for the classic skin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rustamp-skin.workspace = true
+winit = "0.30.13"
+softbuffer = "0.4.8"
+# Rasterises the embedded TrueType font for text that has to be readable at
+# any case and scale, such as the tag editor. Pure Rust, no system fonts.
+fontdue = "0.9.4"
+
+[dev-dependencies]
+zip = { version = "5.0.1", default-features = false, features = ["deflate"] }

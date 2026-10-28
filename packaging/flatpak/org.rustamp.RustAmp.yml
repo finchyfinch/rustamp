@@ -1,0 +1,61 @@
+# Optional Flatpak packaging for RustAmp.
+#
+# The native tarball from scripts/build-linux.sh is the preferred way to run
+# RustAmp on Linux: it is a plain executable with no packaging system involved.
+# This manifest exists only for people who would rather install from Flathub or
+# a local Flatpak repository.
+#
+# Build and install locally:
+#
+#   flatpak install -y flathub org.freedesktop.Platform//24.08 \
+#                              org.freedesktop.Sdk//24.08 \
+#                              org.freedesktop.Sdk.Extension.rust-stable//24.08
+#   flatpak-builder --user --install --force-clean build-dir \
+#       packaging/flatpak/org.rustamp.RustAmp.yml
+#   flatpak run org.rustamp.RustAmp
+
+app-id: org.rustamp.RustAmp
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: rustamp
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/rustamp/cargo
+
+finish-args:
+  # Windows are drawn with a software surface, so both display servers work.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Audio output.
+  - --socket=pulseaudio
+  - --device=dri
+  # Reading the user's music. Read-only is enough: RustAmp never writes to the
+  # media folders, only to its own config directory.
+  - --filesystem=xdg-music:ro
+  - --filesystem=home:ro
+  # File chooser dialogs go through the desktop portal.
+  - --talk-name=org.freedesktop.portal.FileChooser
+
+modules:
+  - name: rustamp
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release -p rustamp
+      - install -Dm755 target/release/rustamp /app/bin/rustamp
+      - install -Dm644 packaging/flatpak/org.rustamp.RustAmp.desktop
+          /app/share/applications/org.rustamp.RustAmp.desktop
+      - install -Dm644 packaging/flatpak/org.rustamp.RustAmp.metainfo.xml
+          /app/share/metainfo/org.rustamp.RustAmp.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+      # Generated with flatpak-cargo-generator.py from Cargo.lock; regenerate
+      # whenever dependencies change.
+      - cargo-sources.json

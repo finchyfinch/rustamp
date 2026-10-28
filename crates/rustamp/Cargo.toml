@@ -1,0 +1,62 @@
+[package]
+name = "rustamp"
+description = "RustAmp - a cross-platform Winamp 2 in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "rustamp"
+path = "src/main.rs"
+
+[dependencies]
+rustamp-icon.workspace = true
+rustamp-skin.workspace = true
+rustamp-audio.workspace = true
+rustamp-library.workspace = true
+rustamp-ui.workspace = true
+winit = "0.30.13"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+directories = "6.0.0"
+# xdg-portal keeps Linux on D-Bus/portals instead of linking GTK, so the
+# binary has no dev-package build requirements and no runtime install step.
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "pollster"] }
+# Copy and paste in the tag editor. Text only, so no image codecs; on Linux it
+# speaks the X11 protocol itself, with nothing to install.
+arboard = { version = "3.6.1", default-features = false }
+# Media keys and the system's now-playing controls: Windows' media overlay,
+# MPRIS on Linux, Now Playing on macOS. On Linux, zbus speaks D-Bus in pure
+# Rust, rather than the default's libdbus, which would need a -dev package.
+souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
+
+# --- system tray -----------------------------------------------------------
+# Two implementations, because one crate cannot cover all three platforms
+# without dragging GTK onto Linux.
+#
+# Windows and macOS use tray-icon, which talks to Shell_NotifyIcon and
+# NSStatusItem respectively - both part of the OS.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.24", default-features = false }
+
+# Linux uses the StatusNotifierItem D-Bus protocol directly. ksni is pure Rust
+# over zbus, so there is nothing to install: no GTK, and no libappindicator.
+# Whether a tray actually exists is decided at runtime by asking the session
+# bus for a StatusNotifierWatcher.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+# Attaching to a parent console, so a GUI-subsystem build still prints when
+# it is run from a terminal; letting the running copy come to the front when
+# another hands it files; and telling Explorer its menus changed. winreg
+# writes those menus, under the current user only.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+winreg = "0.56"
+
+# The executable's own icon is compiled in as a Windows resource by build.rs.
+[target.'cfg(target_os = "windows")'.build-dependencies]
+rustamp-icon.workspace = true
+winresource = "0.1"

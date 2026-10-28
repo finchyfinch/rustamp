@@ -1,0 +1,31 @@
+[package]
+name = "rustamp-android"
+description = "Spike: RustAmp's skin renderer on an Android surface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# NativeActivity loads the library named by `android.app.lib_name` in the
+# manifest. "main" is the conventional name and what the manifest declares.
+[lib]
+name = "main"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustamp-skin.workspace = true
+rustamp-ui.workspace = true
+rustamp-audio.workspace = true
+softbuffer = "0.4.8"
+log = "0.4.28"
+# The feature picks NativeActivity as the base class, which needs no Java or
+# Kotlin at all - the whole point of keeping this spike Gradle-free.
+winit = { version = "0.30.13", features = ["android-native-activity"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15.1"
+# Asking for READ_MEDIA_AUDIO and finding the Music folder are the only two
+# things with no NDK equivalent, so they go through JNI. 0.21 is the version
+# cpal already resolves, so this adds nothing new to the tree.
+jni = "0.21"

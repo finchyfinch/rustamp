@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.rustamp.RustAmp</id>
+  <name>RustAmp</name>
+  <summary>A cross-platform Winamp 2 in Rust</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      RustAmp is a music player that reproduces the classic Winamp 2 interface
+      pixel for pixel, including support for original .wsz skins, the ten-band
+      equalizer, and the spectrum analyser.
+    </p>
+    <p>
+      It plays MP3, AAC, ALAC, FLAC, Vorbis, WAV and AIFF through a pure
+      Rust decoding stack, scans folders into a library, and saves playlists as
+      M3U or PLS.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.rustamp.RustAmp.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

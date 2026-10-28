@@ -1,0 +1,15 @@
+[package]
+name = "rustamp-skin"
+description = "Classic Winamp 2.x (.wsz) skin loading and sprite lookup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Store + deflate is everything a .wsz ever uses; keeps the tree tiny.
+zip = { version = "5.0.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+zip = { version = "5.0.1", default-features = false, features = ["deflate"] }

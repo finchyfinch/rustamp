@@ -1,0 +1,10 @@
+[package]
+name = "rustamp-icon"
+description = "RustAmp's application icon, generated in code and encodable as ICO"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

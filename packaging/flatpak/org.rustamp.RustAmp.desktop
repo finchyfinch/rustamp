@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustAmp
+Comment=A cross-platform Winamp 2 in Rust
+Exec=rustamp %F
+Icon=org.rustamp.RustAmp
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/x-wav;audio/mp4;audio/x-aiff;audio/x-mpegurl;audio/x-scpls;

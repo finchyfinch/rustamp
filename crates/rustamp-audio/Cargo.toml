@@ -1,0 +1,17 @@
+[package]
+name = "rustamp-audio"
+description = "Playback engine: decoding, resampling, equalizer, VU/spectrum taps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cpal = "0.17.3"
+rustysynth = "1.3.6"
+# "all" pulls in every decoder and demuxer Symphonia ships: MP3, AAC, ALAC,
+# FLAC, Vorbis, Opus (where available), WAV, AIFF, MKV/WebM, OGG, ISO-MP4, CAF.
+symphonia = { version = "0.5.5", features = ["all"] }
+xmrs = { version = "0.15.2", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
+xmrsplayer = { version = "0.15.0", default-features = false, features = ["std", "import_mod", "import_xm", "import_s3m", "import_it"] }
