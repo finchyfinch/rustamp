@@ -17,6 +17,8 @@ crate-type = ["cdylib", "rlib"]
 rustamp-skin.workspace = true
 rustamp-ui.workspace = true
 rustamp-audio.workspace = true
+# Tag reading, so the title bar shows the track rather than the filename.
+rustamp-library.workspace = true
 softbuffer = "0.4.8"
 log = "0.4.28"
 # The feature picks NativeActivity as the base class, which needs no Java or
@@ -29,3 +31,7 @@ android_logger = "0.15.1"
 # things with no NDK equivalent, so they go through JNI. 0.21 is the version
 # cpal already resolves, so this adds nothing new to the tree.
 jni = "0.21"
+# cpal reaches the JVM through this, and only the activity's glue sets it up.
+# The service has to be able to as well, or audio aborts in a process the car
+# started without ever opening the window. See `platform::adopt_android_context`.
+ndk-context = "0.1.1"

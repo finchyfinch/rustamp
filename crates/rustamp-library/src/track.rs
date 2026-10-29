@@ -133,6 +133,70 @@ pub fn read_metadata(path: &Path) -> Track {
     track
 }
 
+/// The cover image for a track, as the bytes of whatever was stored.
+///
+/// Embedded artwork wins; failing that, the usual sidecar names are tried in
+/// the track's own folder, since plenty of ripped albums keep the cover beside
+/// the files rather than inside them. The bytes are returned encoded - JPEG or
+/// PNG as found - because every consumer so far wants to hand them straight to
+/// an image decoder.
+///
+/// Returns `None` rather than erroring: a missing cover is normal, not a
+/// failure worth reporting.
+pub fn read_cover(path: &Path) -> Option<Vec<u8>> {
+    use lofty::file::TaggedFileExt;
+    use lofty::picture::PictureType;
+
+    if let Ok(tagged) = lofty::read_from_path(path) {
+        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+            let pictures = tag.pictures();
+            // The front cover if the file says which is which, otherwise
+            // whatever came first - a single untyped picture is almost always
+            // the cover.
+            let picture = pictures
+                .iter()
+                .find(|p| p.pic_type() == PictureType::CoverFront)
+                .or_else(|| pictures.first());
+            if let Some(picture) = picture {
+                if !picture.data().is_empty() {
+                    return Some(picture.data().to_vec());
+                }
+            }
+        }
+    }
+
+    // The folder is read rather than a set of names being tried, because the
+    // files in the wild are `Folder.jpg` and `Cover.jpg` as often as not and
+    // only some filesystems would forgive the difference.
+    let dir = path.parent()?;
+    let mut best: Option<(usize, PathBuf)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let file = entry.path();
+        let (Some(stem), Some(ext)) = (
+            file.file_stem().and_then(|s| s.to_str()),
+            file.extension().and_then(|s| s.to_str()),
+        ) else {
+            continue;
+        };
+        if !matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png") {
+            continue;
+        }
+        let stem = stem.to_ascii_lowercase();
+        let Some(rank) = COVER_FILE_NAMES.iter().position(|n| *n == stem) else {
+            continue;
+        };
+        if best.as_ref().map_or(true, |(best_rank, _)| rank < *best_rank) {
+            best = Some((rank, file));
+        }
+    }
+    let (_, file) = best?;
+    std::fs::read(file).ok().filter(|bytes| !bytes.is_empty())
+}
+
+/// Sidecar cover names, in the order they are preferred, compared without
+/// regard to case.
+const COVER_FILE_NAMES: [&str; 4] = ["cover", "folder", "front", "album"];
+
 /// Everything the File Info window shows about one file beyond what the
 /// playlist keeps: the stream's properties and the editable tag fields.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -689,6 +753,67 @@ mod tests {
             title: title.map(str::to_string),
             ..Track::from_path(path)
         }
+    }
+
+    /// A folder of its own, so the sidecar lookup is not confused by
+    /// whatever else the temp directory happens to hold.
+    fn cover_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("rustamp-cover-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_track_with_no_cover_anywhere_reports_none() {
+        let dir = cover_dir("bare");
+        let track = dir.join("track.wav");
+        write_wav(&track);
+        assert_eq!(read_cover(&track), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_untagged_track_falls_back_to_the_cover_beside_it() {
+        let dir = cover_dir("sidecar");
+        let track = dir.join("track.wav");
+        write_wav(&track);
+        std::fs::write(dir.join("cover.jpg"), b"not really a jpeg").unwrap();
+        assert_eq!(read_cover(&track).as_deref(), Some(&b"not really a jpeg"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_capitalised_sidecar_is_found_too() {
+        let dir = cover_dir("caps");
+        let track = dir.join("track.wav");
+        write_wav(&track);
+        // How plenty of ripping tools actually name it.
+        std::fs::write(dir.join("Folder.JPG"), b"capitalised").unwrap();
+        assert_eq!(read_cover(&track).as_deref(), Some(&b"capitalised"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cover_beats_the_other_sidecar_names() {
+        let dir = cover_dir("order");
+        let track = dir.join("track.wav");
+        write_wav(&track);
+        std::fs::write(dir.join("folder.png"), b"folder").unwrap();
+        std::fs::write(dir.join("cover.png"), b"cover").unwrap();
+        assert_eq!(read_cover(&track).as_deref(), Some(&b"cover"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_sidecar_is_not_a_cover() {
+        let dir = cover_dir("empty");
+        let track = dir.join("track.wav");
+        write_wav(&track);
+        std::fs::write(dir.join("cover.jpg"), b"").unwrap();
+        assert_eq!(read_cover(&track), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

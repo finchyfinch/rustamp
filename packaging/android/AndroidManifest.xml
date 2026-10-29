@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The spike's whole Android side. `hasCode="false"` is what keeps it
-  Gradle-free: NativeActivity is a framework class, so the APK needs no
-  classes.dex and there is no Java or Kotlin to compile. `lib_name` is the
-  cdylib's name, which is why the crate sets `[lib] name = "main"`.
+  The spike's whole Android side. It is still Gradle-free - the three Java
+  classes are compiled with javac and dexed with d8 by
+  scripts/build-android-spike.sh - but it is no longer code-free: playback
+  needs a foreground service and a MediaSession, and Android Auto needs that
+  service to be a MediaBrowserService.
 
-  A real build needs more than this - READ_MEDIA_AUDIO, a foreground service
-  for playback, and a MediaSession - but none of that is needed to find out
-  whether the renderer reaches the screen.
+  `lib_name` below is the cdylib's name, which is why the crate sets
+  `[lib] name = "main"`.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rustamp.spike"
@@ -44,13 +44,17 @@
         android:allowBackup="false">
 
         <!--
+          NativeActivity with one override, because the service may have
+          installed the android context cpal needs and has to hand it back
+          before the native glue starts - see PlayerActivity.
+
           A framework theme, so the status bar does not sit over the skin's own
           title bar. Using @android:style keeps the APK resource-free; a real
           build will want proper inset handling instead, since Android 15
           enforces edge-to-edge and this only goes so far.
         -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="com.rustamp.spike.PlayerActivity"
             android:label="RustAmp"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
             android:exported="true"
@@ -68,13 +72,40 @@
         </activity>
 
         <!--
+          A test harness, not part of the player: it drives the browse tree
+          the way Android Auto does so it can be checked without a car. It
+          would not ship in a release build.
+        -->
+        <activity
+            android:name="com.rustamp.spike.BrowseTestActivity"
+            android:exported="true"
+            android:label="RustAmp browse test" />
+
+        <!--
+          Tells Android Auto that RustAmp is a media app. Without this the car
+          never offers it, however correct the MediaBrowserService is.
+        -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <!--
           The one Java class in the APK. It does not own the audio - the cpal
-          stream runs on its own thread in this same process - it just keeps
-          the process foreground and carries the MediaSession.
+          stream runs on its own thread in this same process - it keeps the
+          process foreground, carries the MediaSession, and serves the browse
+          tree to the car.
+
+          It has to be exported for the car's own process to bind to it, so
+          onGetRoot checks who is calling rather than handing the listing to
+          anything on the device that asks.
         -->
         <service
             android:name="com.rustamp.spike.PlayerService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

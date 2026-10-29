@@ -11,9 +11,10 @@
 //! `checkSelfPermission` again on later frames - see [`permission_state`].
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
-use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::sys::jint;
 use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
@@ -164,37 +165,275 @@ pub fn request_permission(app: &AndroidApp, name: &str) {
 /// Falls back to the conventional path when the call fails, because a wrong
 /// guess that probably works beats refusing to show the user anything.
 pub fn music_dir(app: &AndroidApp) -> PathBuf {
-    let found = with_env(app, |env, _activity| {
-        let class = env.find_class("android/os/Environment")?;
-        let kind = env
-            .get_static_field(&class, "DIRECTORY_MUSIC", "Ljava/lang/String;")?
-            .l()?;
-        let file = env
-            .call_static_method(
-                &class,
-                "getExternalStoragePublicDirectory",
-                "(Ljava/lang/String;)Ljava/io/File;",
-                &[JValue::Object(&kind)],
-            )?
-            .l()?;
-        let path = env
-            .call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])?
-            .l()?;
-        let path: String = env.get_string(&JString::from(path))?.into();
-        Ok(PathBuf::from(path))
-    });
-
-    match found {
+    match with_env(app, |env, _activity| public_music_dir(env)) {
         Some(p) => {
             log::info!("Music directory: {}", p.display());
             p
         }
         None => {
-            let fallback = PathBuf::from("/storage/emulated/0/Music");
-            log::warn!("falling back to {}", fallback.display());
-            fallback
+            log::warn!("falling back to {FALLBACK_MUSIC_DIR}");
+            PathBuf::from(FALLBACK_MUSIC_DIR)
         }
     }
+}
+
+/// Where the Music folder lives on every Android build worth supporting, for
+/// when `Environment` itself cannot be reached.
+const FALLBACK_MUSIC_DIR: &str = "/storage/emulated/0/Music";
+
+/// The Music directory, from a thread that is already attached to the JVM.
+///
+/// `Environment` is a static, so this needs no activity - which is what lets
+/// the car ask for the browse tree in a process where the player's own window
+/// has never opened.
+fn public_music_dir(env: &mut JNIEnv) -> jni::errors::Result<PathBuf> {
+    let class = env.find_class("android/os/Environment")?;
+    let kind = env
+        .get_static_field(&class, "DIRECTORY_MUSIC", "Ljava/lang/String;")?
+        .l()?;
+    let file = env
+        .call_static_method(
+            &class,
+            "getExternalStoragePublicDirectory",
+            "(Ljava/lang/String;)Ljava/io/File;",
+            &[JValue::Object(&kind)],
+        )?
+        .l()?;
+    let path = env
+        .call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+        .l()?;
+    let path: String = env.get_string(&JString::from(path))?.into();
+    Ok(PathBuf::from(path))
+}
+
+// -------------------------------------------------- reaching Java untethered
+
+/// The JVM, and the `PlayerService` class, captured when the service starts.
+///
+/// Everything above goes through the activity: `with_env` reads the VM off
+/// `AndroidApp` and `app_class` loads classes through the activity's own
+/// class loader. Android Auto binds the service without ever opening the
+/// player's window, so in that process there is no activity to go through -
+/// and a thread we attach ourselves gets the *system* class loader, which
+/// cannot see app classes at all.
+///
+/// A static native method is handed its own class, so `nativeAttach` gets
+/// both of these for free at a moment when Java is calling us.
+static VM: OnceLock<JavaVM> = OnceLock::new();
+static SERVICE: OnceLock<GlobalRef> = OnceLock::new();
+
+/// `PlayerService.nativeAttach` - called from `onCreate` with the application
+/// context.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeAttach(
+    mut env: JNIEnv,
+    class: JClass,
+    context: JObject,
+) {
+    // `android_main` normally does this, and in a process the car started it
+    // never runs - so without this every `log::` call from the service, the
+    // pump and the browse tree goes nowhere, which is a miserable way to
+    // debug the one case that has no screen to look at.
+    init_logging();
+
+    match env.get_java_vm() {
+        Ok(vm) => {
+            let _ = VM.set(vm);
+        }
+        Err(e) => log::error!("could not take the JVM from the service: {e}"),
+    }
+    match env.new_global_ref(&class) {
+        Ok(global) => {
+            let _ = SERVICE.set(global);
+            log::info!("service attached; Java is reachable without the activity");
+        }
+        Err(e) => log::error!("could not hold on to the service class: {e}"),
+    }
+    adopt_android_context(&mut env, &context);
+    crate::player::ensure_pump();
+}
+
+/// Send `log::` output to logcat under the RustAmp tag. Safe to call from
+/// anywhere, as often as you like.
+pub fn init_logging() {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("RustAmp"),
+    );
+}
+
+/// Whether the activity's glue owns the `ndk_context`, so this must not touch
+/// it. Both this and [`adopt_android_context`] are reached from the main Java
+/// thread - a service's `onCreate` and an activity's `onCreate` both run
+/// there - so the two cannot race each other.
+static ACTIVITY_OWNS_CONTEXT: AtomicBool = AtomicBool::new(false);
+/// The application context handed to `ndk_context`, kept alive for the life
+/// of the process because that is how long the pointer has to stay good.
+static CONTEXT: OnceLock<GlobalRef> = OnceLock::new();
+/// Whether *we* installed the one that is there, and so may take it away.
+static WE_OWN_CONTEXT: AtomicBool = AtomicBool::new(false);
+
+/// Give cpal a way to reach the JVM in a process with no activity.
+///
+/// cpal's Android backend asks `ndk_context` for the VM and a `Context`, and
+/// aborts the process with "android context was not initialized" when there
+/// is none. `android-activity` installs one - but only when the window opens,
+/// and the car never opens it, so a track tapped in the car killed the
+/// process on the audio thread.
+///
+/// It cannot simply be installed twice: `initialize_android_context` asserts
+/// that nothing installed one before it, and the release build aborts on
+/// panic, so a second install would be fatal. Hence the two flags: the
+/// service installs one only when no activity has started, and
+/// [`Java_com_rustamp_spike_PlayerActivity_nativeActivityStarting`] hands it
+/// back before the glue installs its own.
+fn adopt_android_context(env: &mut JNIEnv, context: &JObject) {
+    if ACTIVITY_OWNS_CONTEXT.load(Ordering::SeqCst) || WE_OWN_CONTEXT.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(vm) = VM.get() else { return };
+    // Held in a static rather than dropped: the pointer handed to
+    // `ndk_context` has to stay valid for as long as anything might read it,
+    // which is the life of the process. The glue keeps its own for the same
+    // reason.
+    let global = match env.new_global_ref(context) {
+        Ok(global) => CONTEXT.get_or_init(|| global),
+        Err(e) => {
+            log::error!("could not hold on to the application context: {e}");
+            return;
+        }
+    };
+    unsafe {
+        ndk_context::initialize_android_context(
+            vm.get_java_vm_pointer().cast(),
+            global.as_obj().as_raw().cast(),
+        );
+    }
+    WE_OWN_CONTEXT.store(true, Ordering::SeqCst);
+    log::info!("installed an android context for the service");
+}
+
+/// `PlayerActivity.nativeActivityStarting` - called before `super.onCreate`,
+/// which is what sets the activity's glue going.
+///
+/// The glue's own install asserts that nothing got there first, so anything
+/// this process installed has to be handed back now. After this the activity
+/// owns it for good: `android-activity` keeps its context for the life of the
+/// process rather than releasing it with the window.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerActivity_nativeActivityStarting(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    if WE_OWN_CONTEXT.swap(false, Ordering::SeqCst) {
+        // A stream opening on the audio thread in this instant would find no
+        // context and abort. The window is the few microseconds before the
+        // glue installs its own, on this same thread, and closing it properly
+        // would mean a lock `ndk_context` does not offer.
+        unsafe { ndk_context::release_android_context() };
+        log::info!("handed the android context over to the activity");
+    }
+    ACTIVITY_OWNS_CONTEXT.store(true, Ordering::SeqCst);
+}
+
+/// Whether the service has attached, so Java can be reached from any thread.
+pub fn service_attached() -> bool {
+    VM.get().is_some() && SERVICE.get().is_some()
+}
+
+/// Run `f` with the `PlayerService` class, from any thread.
+///
+/// The thread is attached permanently rather than per call: the pump calls
+/// this several times a second, and attaching and detaching each time is far
+/// more work than the call itself.
+fn with_service<T>(
+    f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>,
+) -> Option<T> {
+    let vm = VM.get()?;
+    let service = SERVICE.get()?;
+    let mut env = match vm.attach_current_thread_permanently() {
+        Ok(env) => env,
+        Err(e) => {
+            log::error!("could not attach this thread to the JVM: {e}");
+            return None;
+        }
+    };
+    let class = <&JClass>::from(service.as_obj());
+
+    let result = f(&mut env, &class);
+
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+    match result {
+        Ok(v) => Some(v),
+        Err(e) => {
+            log::error!("JNI call into the service failed: {e}");
+            None
+        }
+    }
+}
+
+/// Push the transport state into the MediaSession and the notification.
+///
+/// Every call re-posts the notification, so the caller should do this when
+/// something actually changes rather than once a frame.
+pub fn update_state(playing: bool, title: &str, artist: &str, pos_ms: i64, dur_ms: i64) {
+    with_service(|env, class| {
+        let title = env.new_string(title)?;
+        let artist = env.new_string(artist)?;
+        env.call_static_method(
+            class,
+            "updateState",
+            "(ZLjava/lang/String;Ljava/lang/String;JJ)V",
+            &[
+                JValue::Bool(u8::from(playing)),
+                JValue::Object(&title),
+                JValue::Object(&artist),
+                JValue::Long(pos_ms),
+                JValue::Long(dur_ms),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Hand the service the current track's cover, or clear it with `None`.
+///
+/// Only called when the track changes: the bytes are a whole JPEG, and
+/// pushing one across JNI at the heartbeat's pace would be wasteful.
+pub fn set_artwork(bytes: Option<&[u8]>) {
+    with_service(|env, class| {
+        let array = match bytes {
+            Some(bytes) => {
+                let array = env.new_byte_array(bytes.len() as i32)?;
+                // The sign difference is only how the two languages read the
+                // same bytes; the image decoder on the far side sees them
+                // exactly as they are on disk.
+                let signed =
+                    unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), bytes.len()) };
+                env.set_byte_array_region(&array, 0, signed)?;
+                array
+            }
+            None => JByteArray::default(),
+        };
+        env.call_static_method(class, "setArtwork", "([B)V", &[JValue::Object(&array)])?;
+        Ok(())
+    });
+}
+
+/// Promote the service to the foreground from the service's own process.
+///
+/// The activity normally does this through `start_service`, but when the car
+/// has merely bound the service there is no activity to ask - and audio from
+/// a process with no foreground service is stopped soon after it starts.
+pub fn ensure_foreground() {
+    with_service(|env, class| {
+        env.call_static_method(class, "ensureForeground", "()V", &[])?;
+        Ok(())
+    });
 }
 
 // --------------------------------------------------------- playback service
@@ -248,6 +487,209 @@ pub fn take_actions() -> Vec<Action> {
     std::mem::take(&mut *queue)
 }
 
+// ---------------------------------------------------------------- audio focus
+
+/// What the system did with audio focus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Focus {
+    /// Ours again - resume, and stop ducking.
+    Gain,
+    /// Gone for good. Someone else is playing now; do not come back on
+    /// your own.
+    Loss,
+    /// Gone for a moment, as for a phone call.
+    LossTransient,
+    /// Someone wants to be heard over the top - a navigation prompt, say.
+    /// Turn down rather than stop.
+    Duck,
+}
+
+static FOCUS: Mutex<Vec<Focus>> = Mutex::new(Vec::new());
+
+/// `PlayerService.nativeAudioFocus`. Delivered on whichever thread the
+/// system calls the listener on, so it is queued like a transport action
+/// rather than touching the engine from there.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeAudioFocus(
+    _env: JNIEnv,
+    _class: JClass,
+    change: jint,
+) {
+    // These numbers are the constants on PlayerService.
+    let change = match change {
+        1 => Focus::Gain,
+        2 => Focus::Loss,
+        3 => Focus::LossTransient,
+        4 => Focus::Duck,
+        other => {
+            log::warn!("unknown focus change {other}");
+            return;
+        }
+    };
+    log::info!("audio focus: {change:?}");
+    FOCUS.lock().unwrap_or_else(|e| e.into_inner()).push(change);
+}
+
+pub fn take_focus_changes() -> Vec<Focus> {
+    let mut queue = FOCUS.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *queue)
+}
+
+/// Ask the system for audio focus. True when playback may start.
+///
+/// Defaults to true when the service is not reachable: the window can open
+/// before the service is up, and refusing to play at all would be a worse
+/// answer than a moment of overlap.
+pub fn request_audio_focus() -> bool {
+    with_service(|env, class| {
+        env.call_static_method(class, "requestAudioFocus", "()Z", &[])?
+            .z()
+    })
+    .unwrap_or(true)
+}
+
+pub fn abandon_audio_focus() {
+    with_service(|env, class| {
+        env.call_static_method(class, "abandonAudioFocus", "()V", &[])?;
+        Ok(())
+    });
+}
+
+// ------------------------------------------------------------- browse tree
+
+/// The Music folder, once the player has resolved it.
+///
+/// Android Auto browses on a binder thread that has no access to the event
+/// loop's state, so the root is kept here where either thread can read it.
+static MUSIC_ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn set_music_root(path: &std::path::Path) {
+    *MUSIC_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_path_buf());
+}
+
+pub fn music_root() -> Option<PathBuf> {
+    MUSIC_ROOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Tracks the car has asked for, drained by the event loop.
+static PLAY_REQUESTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub fn take_play_requests() -> Vec<PathBuf> {
+    let mut queue = PLAY_REQUESTS.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *queue)
+}
+
+/// `PlayerService.nativePlayPath` - the car tapped a track.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativePlayPath(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) {
+    let Ok(path) = env.get_string(&path) else {
+        log::error!("nativePlayPath got an unreadable string");
+        return;
+    };
+    let path: String = path.into();
+    log::info!("car asked to play {path}");
+    PLAY_REQUESTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(PathBuf::from(path));
+}
+
+/// `PlayerService.nativeBrowse` - the children of a media id.
+///
+/// Returns null on failure; the Java side treats that as an empty folder. A
+/// panic must not cross back into Java, so everything fallible is funnelled
+/// through `browse_entries`.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeBrowse<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    media_id: JString<'local>,
+) -> jni::sys::jobjectArray {
+    match browse_entries(&mut env, &media_id) {
+        Ok(array) => array,
+        Err(e) => {
+            log::error!("browse failed: {e}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+fn browse_entries(
+    env: &mut JNIEnv,
+    media_id: &JString,
+) -> jni::errors::Result<jni::sys::jobjectArray> {
+    let id: String = env.get_string(media_id)?.into();
+    let root = match music_root() {
+        Some(root) => root,
+        None => {
+            // Android Auto binds the service on its own, so the car can browse
+            // in a process where the player's window has never opened and
+            // nothing has resolved the Music folder. Asking `Environment`
+            // here is what makes the tree work from a cold start.
+            let root = public_music_dir(env).unwrap_or_else(|e| {
+                log::warn!("Environment would not give up the Music folder: {e}");
+                PathBuf::from(FALLBACK_MUSIC_DIR)
+            });
+            log::info!("browse resolved the Music folder itself: {}", root.display());
+            set_music_root(&root);
+            root
+        }
+    };
+
+    let dir = if id.is_empty() { root.clone() } else { PathBuf::from(&id) };
+    let browser = crate::browser::Browser::at(&root, dir);
+    if let Some(err) = &browser.error {
+        log::warn!("browse: {err}");
+    }
+
+    let lines: Vec<String> = browser
+        .entries()
+        .iter()
+        // The car draws its own "up", so a ".." row would be a second one.
+        .filter(|e| e.kind != crate::browser::Kind::Parent)
+        .filter_map(|e| {
+            let path = e.path.to_string_lossy();
+            // The encoding is pipe-separated and the path has to survive it
+            // intact. A pipe is legal in an Android filename but vanishingly
+            // rare in a music folder, so such an entry is skipped rather than
+            // silently mis-split into the wrong path.
+            if path.contains('|') {
+                log::warn!("skipping {path}: a '|' would break the browse encoding");
+                return None;
+            }
+            let browsable = e.kind == crate::browser::Kind::Dir;
+            // The file stem reads better in a car than "01 Track.m4a", and
+            // costs nothing - a real title would mean opening every file to
+            // read its tags before the list could be shown.
+            let title = if browsable {
+                e.label.clone()
+            } else {
+                e.path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| e.label.clone())
+            };
+            Some(format!("{}|{}|{}", if browsable { "B" } else { "P" }, path, title))
+        })
+        .collect();
+
+    string_array(env, &lines)
+}
+
+fn string_array(env: &mut JNIEnv, items: &[String]) -> jni::errors::Result<jni::sys::jobjectArray> {
+    let class = env.find_class("java/lang/String")?;
+    let array = env.new_object_array(items.len() as i32, &class, JObject::null())?;
+    for (i, item) in items.iter().enumerate() {
+        let value = env.new_string(item)?;
+        env.set_object_array_element(&array, i as i32, &value)?;
+    }
+    Ok(array.into_raw())
+}
+
 /// Start the foreground service, so audio survives leaving the app.
 pub fn start_service(app: &AndroidApp) {
     let started = with_env(app, |env, activity| {
@@ -278,25 +720,3 @@ pub fn stop_service(app: &AndroidApp) {
     });
 }
 
-/// Push the transport state into the MediaSession and the notification.
-///
-/// Every call re-posts the notification, so the caller should do this when
-/// something actually changes rather than once a frame.
-pub fn update_state(app: &AndroidApp, playing: bool, title: &str, pos_ms: i64, dur_ms: i64) {
-    with_env(app, |env, activity| {
-        let class = app_class(env, activity, SERVICE_CLASS)?;
-        let title = env.new_string(title)?;
-        env.call_static_method(
-            &class,
-            "updateState",
-            "(ZLjava/lang/String;JJ)V",
-            &[
-                JValue::Bool(u8::from(playing)),
-                JValue::Object(&title),
-                JValue::Long(pos_ms),
-                JValue::Long(dur_ms),
-            ],
-        )?;
-        Ok(())
-    });
-}

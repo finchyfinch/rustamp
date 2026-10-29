@@ -1,0 +1,536 @@
+//! Playback that belongs to the process, not to the window.
+//!
+//! The spike began with the engine inside the winit event loop, which was
+//! fine while the player's own screen was the only way in. Android Auto binds
+//! [`PlayerService`] directly and never opens that window, so a track the car
+//! asked for was queued and then sat there: nothing was running to take it,
+//! and the car gave up with "could not load your selection".
+//!
+//! So the engine, the folder being browsed and the rest of what playback
+//! needs live here behind one lock, and a pump thread drives them whether or
+//! not there is a window. The event loop became a reader - it draws what this
+//! reports, and a tap on the skin arrives here like any other command.
+//!
+//! [`PlayerService`]: ../../packaging/android/java/com/rustamp/spike/PlayerService.java
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
+
+use rustamp_audio::{Engine, EqSettings, PlaybackState};
+
+use crate::browser::Browser;
+use crate::platform::{self, Action, Focus};
+
+/// How often the pump looks at playback. Fast enough that the end of a track
+/// is not audible as a gap, slow enough to be nothing on a phone's battery
+/// next to decoding the audio itself.
+const PUMP_INTERVAL: Duration = Duration::from_millis(150);
+
+/// How often the MediaSession is reminded where the track is up to, even when
+/// nothing has changed. The system extrapolates the position from the last
+/// state it was given, so without this the car's scrubber drifts after a seek.
+const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// How far down to turn while something else wants to be heard over the top.
+/// A navigation prompt should win comfortably without the music disappearing.
+const DUCK_LEVEL: f32 = 0.25;
+
+/// Everything that keeps playing when the window is gone.
+pub struct Player {
+    pub engine: Engine,
+    pub browser: Option<Browser>,
+    /// The track handed to the engine, so the browser can mark it.
+    pub playing: Option<PathBuf>,
+    /// The generated sweep, for a device with no music on it. Absent in a
+    /// process the car started, which never ran `android_main` to write it.
+    pub tone: Option<PathBuf>,
+    /// Where pause left off, because resuming has to reopen the file.
+    pub paused_at: Option<Duration>,
+    /// "Artist - Title", as the skin's title bar wants it.
+    pub title: String,
+    /// The title and artist apart, as a car wants them.
+    pub track_title: String,
+    pub artist: String,
+    pub shuffle: bool,
+    pub repeat: bool,
+    pub volume: f32,
+    pub balance: i32,
+    pub eq: EqSettings,
+
+    /// Whether the system has given us audio focus. Asked for before play
+    /// and given back on stop, so another player is not talked over.
+    holds_focus: bool,
+    /// Paused because focus went away, not because anyone asked - the
+    /// difference decides whether playback comes back by itself.
+    paused_by_focus: bool,
+    /// Turned down for something else. The slider does not move: `volume`
+    /// stays what the user set, and this is applied on top of it.
+    ducked: bool,
+
+    /// What the MediaSession was last told, so it is only spoken to when it
+    /// would hear something different.
+    last_pushed: Option<(bool, String)>,
+    next_state_push: Instant,
+    /// The track whose cover the service already holds.
+    art_for: Option<PathBuf>,
+    /// Whether the service has been asked to go foreground for this run of
+    /// playback, so it is asked once rather than every pump.
+    foreground: bool,
+}
+
+impl Player {
+    fn new() -> Player {
+        let engine = Engine::new();
+        let volume = 0.75;
+        engine.set_volume(volume);
+        Player {
+            engine,
+            browser: None,
+            playing: None,
+            tone: None,
+            paused_at: None,
+            title: "RustAmp".into(),
+            track_title: String::new(),
+            artist: String::new(),
+            shuffle: false,
+            repeat: false,
+            volume,
+            balance: 0,
+            eq: EqSettings::default(),
+            holds_focus: false,
+            paused_by_focus: false,
+            ducked: false,
+            last_pushed: None,
+            next_state_push: Instant::now(),
+            art_for: None,
+            foreground: false,
+        }
+    }
+
+    /// Open the Music folder if it is known and nothing is open yet.
+    ///
+    /// The window's own path gets here through `update_storage`, which waits
+    /// on the permission dialog. In a process the car started there is no
+    /// dialog and no window, but the permission was granted long ago and the
+    /// browse tree has already resolved the root - so this picks it up.
+    pub fn ensure_browser(&mut self) {
+        if self.browser.is_some() {
+            return;
+        }
+        if let Some(root) = platform::music_root() {
+            log::info!("opening {} without the window", root.display());
+            self.browser = Some(Browser::new(root));
+        }
+    }
+
+    /// Begin playing, or pick up from where pause left off.
+    ///
+    /// Resuming cannot just call `Engine::play`. cpal's AAudio backend on
+    /// Android will not restart a stream that has been paused: `Stream::play`
+    /// returns an error, the engine reports "could not start the output
+    /// stream", and the audio never comes back. Stop followed by play works,
+    /// because that opens a fresh stream, so resume reloads the file and
+    /// seeks back to where it stopped.
+    ///
+    /// The real port should fix this in `rustamp-audio` instead - most likely
+    /// by holding the stream open and feeding it silence while paused, so
+    /// there is no gap and no reopen.
+    pub fn start_or_resume(&mut self) {
+        if !self.take_focus() {
+            return;
+        }
+        self.paused_by_focus = false;
+        let at = self.paused_at.take();
+        let path = match self.playing.clone().or_else(|| self.tone.clone()) {
+            Some(path) => path,
+            // Nothing chosen and no sweep to fall back on, which is where a
+            // process the car started begins. Starting at the top of the
+            // folder is what a play button is expected to do.
+            None => {
+                self.skip(1);
+                return;
+            }
+        };
+        self.engine.load(&path, true);
+        if let Some(at) = at {
+            self.engine.seek(at.as_secs_f64());
+            log::info!("resumed by reopening the stream at {:.1}s", at.as_secs_f64());
+        }
+    }
+
+    pub fn toggle_pause(&mut self) {
+        if self.engine.state() == PlaybackState::Playing {
+            self.pause_now();
+            // Asked for, so it should not come back on its own when the
+            // system hands focus round again.
+            self.paused_by_focus = false;
+        } else {
+            self.start_or_resume();
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.paused_at = None;
+        self.paused_by_focus = false;
+        self.engine.stop();
+        // Nothing is being played with it, so let whoever is waiting have it.
+        if self.holds_focus {
+            self.holds_focus = false;
+            platform::abandon_audio_focus();
+        }
+    }
+
+    pub fn play_file(&mut self, path: PathBuf) {
+        if !self.take_focus() {
+            return;
+        }
+        self.paused_by_focus = false;
+        log::info!("playing {}", path.display());
+        self.paused_at = None;
+        // Tags, not the filename. Read once here rather than per frame: lofty
+        // opens and parses the file to get them.
+        let track = rustamp_library::read_metadata(&path);
+        self.title = track.display_title();
+        self.track_title = track.title.clone().unwrap_or_else(|| track.file_stem());
+        self.artist = track
+            .artist
+            .clone()
+            .or_else(|| track.album_artist.clone())
+            .unwrap_or_default();
+        self.engine.load(&path, true);
+        self.playing = Some(path);
+        // The next push has a new track to announce, so do not wait for the
+        // heartbeat to come round.
+        self.next_state_push = Instant::now();
+    }
+
+    /// Move the browser to a track's own folder.
+    ///
+    /// Next and Previous walk whatever the browser is listing, so a track the
+    /// car picked out of a folder the player was not looking at left them
+    /// with nothing to step through - at the Music root there are no loose
+    /// files at all, so both buttons did nothing. Following the track also
+    /// puts the album on screen, which is what the phone should be showing
+    /// while the car plays from it.
+    pub fn follow_in_browser(&mut self, path: &Path) {
+        let Some(dir) = path.parent() else { return };
+        self.ensure_browser();
+        let root = match &self.browser {
+            Some(b) if b.cwd() == dir => return,
+            Some(b) => b.root().to_path_buf(),
+            // No root known at all: the folder the track is in is the most
+            // honest boundary available.
+            None => dir.to_path_buf(),
+        };
+        // `at` clamps to the root, so a path from the car that points outside
+        // Music lands back at the top rather than anywhere else.
+        self.browser = Some(Browser::at(root, dir));
+    }
+
+    /// Move to the next or previous track in the folder being browsed.
+    pub fn skip(&mut self, delta: i32) {
+        self.ensure_browser();
+        let tracks = match &self.browser {
+            Some(b) => b.audio_paths(),
+            None => return,
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        // Without a current track, Next starts at the top and Previous at the
+        // bottom, which is what a transport button is expected to do.
+        let next = match self
+            .playing
+            .as_ref()
+            .and_then(|p| tracks.iter().position(|t| t == p))
+        {
+            Some(i) => i as i32 + delta,
+            None if delta > 0 => 0,
+            None => tracks.len() as i32 - 1,
+        };
+        let next = if next < 0 || next >= tracks.len() as i32 {
+            if !self.repeat {
+                log::info!("end of folder, and repeat is off");
+                return;
+            }
+            next.rem_euclid(tracks.len() as i32)
+        } else {
+            next
+        };
+        self.play_file(tracks[next as usize].clone());
+    }
+
+    /// What happens when a track runs out.
+    ///
+    /// Repeat here means repeat the folder, which is what a single latching
+    /// button can honestly mean; `skip` wraps when it is on and stops at the
+    /// end when it is off.
+    pub fn advance(&mut self) {
+        if self.shuffle {
+            self.play_random();
+        } else {
+            self.skip(1);
+        }
+    }
+
+    pub fn play_random(&mut self) {
+        self.ensure_browser();
+        let tracks = match &self.browser {
+            Some(b) => b.audio_paths(),
+            None => return,
+        };
+        if tracks.is_empty() {
+            return;
+        }
+        // One random pick does not justify a dependency; the clock's
+        // nanoseconds are unpredictable enough to choose a track.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as usize);
+        let mut i = seed % tracks.len();
+        // Shuffle landing on the track that just finished looks broken, so
+        // step off it when there is anywhere else to go.
+        if tracks.len() > 1 {
+            let current = self
+                .playing
+                .as_ref()
+                .and_then(|p| tracks.iter().position(|t| t == p));
+            if current == Some(i) {
+                i = (i + 1) % tracks.len();
+            }
+        }
+        self.play_file(tracks[i].clone());
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        self.apply_volume();
+    }
+
+    /// Push the slider's volume to the engine, quieter while ducked.
+    fn apply_volume(&self) {
+        let level = if self.ducked {
+            self.volume * DUCK_LEVEL
+        } else {
+            self.volume
+        };
+        self.engine.set_volume(level);
+    }
+
+    /// Take audio focus if we do not already hold it.
+    ///
+    /// A refusal means something else is unwilling to give way - a call in
+    /// progress, say - and playing anyway would just talk over it.
+    fn take_focus(&mut self) -> bool {
+        if self.holds_focus {
+            return true;
+        }
+        if platform::request_audio_focus() {
+            self.holds_focus = true;
+            true
+        } else {
+            log::warn!("audio focus refused; not starting playback");
+            false
+        }
+    }
+
+    /// Pause without forgetting why, so focus can decide about resuming.
+    fn pause_now(&mut self) {
+        if self.engine.state() == PlaybackState::Playing {
+            self.paused_at = Some(self.engine.position());
+            self.engine.pause();
+        }
+    }
+
+    /// What the system did with audio focus.
+    fn on_focus(&mut self, change: Focus) {
+        match change {
+            Focus::Duck => {
+                self.ducked = true;
+                self.apply_volume();
+            }
+            Focus::Gain => {
+                self.ducked = false;
+                self.apply_volume();
+                self.holds_focus = true;
+                if self.paused_by_focus {
+                    self.paused_by_focus = false;
+                    log::info!("focus back; resuming");
+                    self.start_or_resume();
+                }
+            }
+            Focus::LossTransient => {
+                if self.engine.state() == PlaybackState::Playing {
+                    self.pause_now();
+                    self.paused_by_focus = true;
+                }
+            }
+            Focus::Loss => {
+                // Gone for good: stay down, and stop holding something we
+                // are not using.
+                self.pause_now();
+                self.paused_by_focus = false;
+                self.holds_focus = false;
+                self.ducked = false;
+                platform::abandon_audio_focus();
+            }
+        }
+    }
+
+    pub fn set_balance(&mut self, balance: i32) {
+        self.balance = balance;
+        self.engine.set_balance(balance);
+    }
+
+    pub fn apply_eq(&mut self) {
+        self.engine.set_equalizer(self.eq.clamped());
+    }
+
+    pub fn seek(&mut self, secs: f64) {
+        self.engine.seek(secs);
+        // The system extrapolates the position from the last state it was
+        // given, so without this the car's scrubber and the notification keep
+        // counting on from where the track *was* for up to a heartbeat.
+        self.next_state_push = Instant::now();
+    }
+
+    /// One turn of playback: whatever the outside world asked for, the end of
+    /// a track, and telling the system where things stand.
+    ///
+    /// Driven by the pump thread, so it runs identically with the window up,
+    /// with the window gone, and in a process that never had one.
+    fn pump(&mut self) {
+        // Settled before the transport commands, so a command acts on where
+        // focus actually stands: a Play arriving in the same turn as a Loss
+        // then re-asks for focus, and is refused if someone else still has
+        // it, rather than playing over them.
+        for change in platform::take_focus_changes() {
+            self.on_focus(change);
+        }
+
+        for action in platform::take_actions() {
+            match action {
+                Action::Play => self.start_or_resume(),
+                // Pause, not toggle. The skin's own Pause button toggles the
+                // way Winamp's does, but a Pause from the notification, the
+                // lock screen or a car means pause - and toggling there
+                // turned "pause" into "play" whenever it arrived at an
+                // already-paused player.
+                Action::Pause => {
+                    self.pause_now();
+                    self.paused_by_focus = false;
+                }
+                Action::Stop => self.stop(),
+                Action::Next => self.skip(1),
+                Action::Prev => self.skip(-1),
+            }
+        }
+
+        // Tracks chosen in the car. Taking only the last avoids churning
+        // through a burst of taps, and the newest is what was meant.
+        if let Some(path) = platform::take_play_requests().pop() {
+            self.follow_in_browser(&path);
+            self.play_file(path);
+        }
+
+        if let Some(err) = self.engine.take_error() {
+            log::error!("engine: {err}");
+        }
+        if self.engine.take_track_ended() {
+            log::info!("track ended");
+            self.advance();
+        }
+
+        self.push_state();
+    }
+
+    /// Tell the MediaSession and the notification what the player is doing.
+    ///
+    /// Re-posting a notification several times a second would be absurd, so
+    /// this only speaks up when the transport or the track changes - plus the
+    /// slow heartbeat for the position.
+    fn push_state(&mut self) {
+        if !platform::service_attached() {
+            return;
+        }
+        let playing = self.engine.state() == PlaybackState::Playing;
+
+        // Audio from a process with no foreground service is stopped shortly
+        // after it starts. The window asks for this itself when it opens; a
+        // process the car bound has to ask for it the moment it plays.
+        if playing && !self.foreground {
+            platform::ensure_foreground();
+            self.foreground = true;
+        }
+
+        if self.art_for.as_deref() != self.playing.as_deref() {
+            let art = self
+                .playing
+                .as_deref()
+                .and_then(rustamp_library::read_cover);
+            log::info!(
+                "cover for {}: {}",
+                self.title,
+                match &art {
+                    Some(bytes) => format!("{} bytes", bytes.len()),
+                    None => "none".into(),
+                }
+            );
+            platform::set_artwork(art.as_deref());
+            self.art_for = self.playing.clone();
+        }
+
+        let current = (playing, self.title.clone());
+        // The heartbeat is only for the position, which only moves while the
+        // track does. A stopped player that kept re-posting its notification
+        // every few seconds would be burning battery to say nothing.
+        let due = playing && Instant::now() >= self.next_state_push;
+        if !due && self.last_pushed.as_ref() == Some(&current) {
+            return;
+        }
+        platform::update_state(
+            playing,
+            &self.track_title,
+            &self.artist,
+            self.engine.position().as_millis() as i64,
+            self.engine.duration().unwrap_or_default().as_millis() as i64,
+        );
+        self.last_pushed = Some(current);
+        self.next_state_push = Instant::now() + HEARTBEAT;
+    }
+}
+
+/// The one player in the process.
+///
+/// A `Mutex` rather than a channel because the window reads it every frame to
+/// draw, and a reply-per-field conversation would be far more machinery for
+/// the same thing. Every critical section here is a handful of atomic reads
+/// or a message to the engine's own worker thread, so holding it over a frame
+/// is not contention worth avoiding.
+static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
+
+/// Run `f` against the player, creating it on first use.
+pub fn with_player<T>(f: impl FnOnce(&mut Player) -> T) -> T {
+    let mut guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(Player::new))
+}
+
+/// Start the thread that drives playback. Safe to call from anywhere, as
+/// often as you like: the window and the service both do, and whichever comes
+/// first wins.
+pub fn ensure_pump() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let spawned = std::thread::Builder::new()
+            .name("rustamp-pump".into())
+            .spawn(|| loop {
+                with_player(|p| p.pump());
+                std::thread::sleep(PUMP_INTERVAL);
+            });
+        match spawned {
+            Ok(_) => log::info!("playback pump started"),
+            Err(e) => log::error!("could not start the playback pump: {e}"),
+        }
+    });
+}

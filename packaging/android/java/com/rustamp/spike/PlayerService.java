@@ -4,14 +4,25 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
+import android.media.browse.MediaBrowser;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
-import android.os.IBinder;
+import android.os.Bundle;
+import android.service.media.MediaBrowserService;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Keeps RustAmp playing when it is not on screen.
@@ -29,8 +40,13 @@ import android.os.IBinder;
  * and the MediaSession, which is what headset buttons and the lock screen talk
  * to - and both are funnelled into {@link #nativeTransport} so the Rust side
  * sees one kind of event.
+ *
+ * <p>It is also the {@code MediaBrowserService} Android Auto browses. The
+ * browse tree is not held here: {@link #nativeBrowse} asks Rust to read the
+ * directory fresh each time, so the car and the on-screen file browser cannot
+ * drift apart, and nothing has to be kept in sync across the JNI boundary.
  */
-public class PlayerService extends Service {
+public class PlayerService extends MediaBrowserService {
 
     private static final String CHANNEL = "rustamp.playback";
     private static final int NOTIFICATION_ID = 1;
@@ -42,7 +58,27 @@ public class PlayerService extends Service {
     public static final int NEXT = 4;
     public static final int PREV = 5;
 
+    /** Must match the Focus enum on the Rust side. */
+    public static final int FOCUS_GAIN = 1;
+    public static final int FOCUS_LOSS = 2;
+    public static final int FOCUS_LOSS_TRANSIENT = 3;
+    public static final int FOCUS_DUCK = 4;
+
     private static final String ACTION_PREFIX = "com.rustamp.spike.action.";
+
+    /**
+     * What the session says it can do. PLAY_FROM_MEDIA_ID is the one the car
+     * needs: without it, tapping a track in the browse tree is refused before
+     * the callback is ever reached.
+     */
+    private static final long TRANSPORT_ACTIONS =
+            PlaybackState.ACTION_PLAY
+                    | PlaybackState.ACTION_PAUSE
+                    | PlaybackState.ACTION_PLAY_PAUSE
+                    | PlaybackState.ACTION_STOP
+                    | PlaybackState.ACTION_SKIP_TO_NEXT
+                    | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID;
 
     static {
         // NativeActivity has normally loaded this already; when it has, this
@@ -50,8 +86,54 @@ public class PlayerService extends Service {
         System.loadLibrary("main");
     }
 
-    /** Implemented in Rust, which queues the action for its event loop. */
+    /** Implemented in Rust, which queues the action for the playback pump. */
     private static native void nativeTransport(int action);
+
+    /**
+     * Hand Rust the JVM and this class.
+     *
+     * <p>Everything else Rust calls into Java with goes through the activity:
+     * it reads the VM off the NativeActivity and loads classes through that
+     * activity's class loader. The car binds this service without ever
+     * opening the player's window, so in that process there is no activity to
+     * go through - and a thread Rust attaches itself gets the system class
+     * loader, which cannot see app classes. A static native method is handed
+     * its own class, so this one call supplies both.
+     *
+     * <p>It also hands over the application context, which is what cpal needs
+     * to open an audio stream at all.
+     */
+    private static native void nativeAttach(Object applicationContext);
+
+    /**
+     * Ask Rust for the children of a media id.
+     *
+     * <p>Returns one string per entry, each {@code "B|path|title"} for a
+     * folder or {@code "P|path|title"} for a track. An empty media id means
+     * the Music root. A flat encoding rather than a parcelable because this
+     * crosses JNI, where one string array is far less to get wrong.
+     */
+    private static native String[] nativeBrowse(String mediaId);
+
+    /** Ask Rust to play this file. */
+    private static native void nativePlayPath(String path);
+
+    /** Tell Rust the system gave audio focus away, or handed it back. */
+    private static native void nativeAudioFocus(int change);
+
+    /** The media id the car starts from. */
+    private static final String ROOT_ID = "__root__";
+
+    /**
+     * Who may browse. The service has to be exported for the car to reach it,
+     * which means anything on the device can try; only these get an answer.
+     */
+    private static final List<String> ALLOWED_BROWSERS = Arrays.asList(
+            "com.rustamp.spike",                          // our own harness
+            "com.google.android.projection.gearhead",      // Android Auto
+            "com.google.android.carassistant",
+            "com.google.android.autosimulator",
+            "com.google.android.googlequicksearchbox");    // Assistant
 
     /** The running instance, so Rust can push state in without a binder. */
     private static PlayerService instance;
@@ -59,6 +141,13 @@ public class PlayerService extends Service {
     private MediaSession session;
     private boolean playing;
     private String title = "RustAmp";
+    private String artist = "";
+    /** The current track's cover, decoded once per track. Null when it has none. */
+    private Bitmap artwork;
+    /** Whether startForeground has been called, so it is only called once. */
+    private boolean foreground;
+    /** Built once and reused, because abandoning needs the same object. */
+    private AudioFocusRequest focusRequest;
 
     // ------------------------------------------------------------ lifecycle
 
@@ -74,6 +163,11 @@ public class PlayerService extends Service {
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
 
+        // Before the session exists, so a transport event arriving early
+        // has somewhere to go. The application context rather than the
+        // service: cpal holds on to it, and it has to outlive us.
+        nativeAttach(getApplicationContext());
+
         session = new MediaSession(this, "RustAmp");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { nativeTransport(PLAY); }
@@ -81,8 +175,34 @@ public class PlayerService extends Service {
             @Override public void onStop() { nativeTransport(STOP); }
             @Override public void onSkipToNext() { nativeTransport(NEXT); }
             @Override public void onSkipToPrevious() { nativeTransport(PREV); }
+
+            /** Tapping a track in the car. The media id is the file path. */
+            @Override public void onPlayFromMediaId(String mediaId, Bundle extras) {
+                // Logged from Java on purpose: android_logger is initialised
+                // by android_main, so in a process the car bound without ever
+                // opening the player's window, the Rust side's own logging
+                // goes nowhere.
+                android.util.Log.i("RustAmp", "car asked to play " + mediaId);
+                if (mediaId != null && !mediaId.isEmpty() && !ROOT_ID.equals(mediaId)) {
+                    nativePlayPath(mediaId);
+                }
+            }
         });
         session.setActive(true);
+
+        // A session with no state at all advertises no actions, and the car
+        // will not send a tap to one - it answers "could not load your
+        // selection" instead. The car binds this service directly, without
+        // ever opening the player's window, so the first state has to be
+        // published here rather than waiting for the event loop's first push.
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(TRANSPORT_ACTIONS)
+                .setState(PlaybackState.STATE_STOPPED, 0L, 0.0f)
+                .build());
+
+        // MediaBrowserService hands this token to every client that connects,
+        // which is how the car finds the transport controls.
+        setSessionToken(session.getSessionToken());
     }
 
     @Override
@@ -99,6 +219,7 @@ public class PlayerService extends Service {
                 NOTIFICATION_ID,
                 buildNotification(),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        foreground = true;
         return START_STICKY;
     }
 
@@ -113,9 +234,67 @@ public class PlayerService extends Service {
         super.onDestroy();
     }
 
+    // --------------------------------------------------------- browse tree
+
     @Override
-    public IBinder onBind(Intent intent) {
-        return null; // Started, not bound.
+    public BrowserRoot onGetRoot(String clientPackage, int clientUid, Bundle rootHints) {
+        if (!ALLOWED_BROWSERS.contains(clientPackage)) {
+            // null means "no". Returning a root to anything that asks would
+            // hand a listing of the user's music to any app on the device.
+            android.util.Log.w("RustAmp", "refused browse from " + clientPackage);
+            return null;
+        }
+        return new BrowserRoot(ROOT_ID, null);
+    }
+
+    @Override
+    public void onLoadChildren(String parentId, Result<List<MediaBrowser.MediaItem>> result) {
+        // The root's media id is a sentinel; everything below it is a real
+        // path, which Rust resolves against the Music folder.
+        String path = ROOT_ID.equals(parentId) ? "" : parentId;
+
+        String[] entries;
+        try {
+            entries = nativeBrowse(path);
+        } catch (Throwable t) {
+            android.util.Log.e("RustAmp", "browse failed for " + path, t);
+            result.sendResult(new ArrayList<>());
+            return;
+        }
+
+        List<MediaBrowser.MediaItem> items = new ArrayList<>();
+        if (entries != null) {
+            for (String entry : entries) {
+                MediaBrowser.MediaItem item = parseEntry(entry);
+                if (item != null) {
+                    items.add(item);
+                }
+            }
+        }
+        android.util.Log.i("RustAmp", "browse " + parentId + " -> " + items.size() + " items");
+        result.sendResult(items);
+    }
+
+    /** Turn one {@code "B|path|title"} line from Rust into a MediaItem. */
+    private static MediaBrowser.MediaItem parseEntry(String entry) {
+        if (entry == null) {
+            return null;
+        }
+        // Split into exactly three, so a title containing '|' survives.
+        String[] parts = entry.split("\\|", 3);
+        if (parts.length < 3) {
+            return null;
+        }
+        boolean browsable = "B".equals(parts[0]);
+        MediaDescription description = new MediaDescription.Builder()
+                .setMediaId(parts[1])
+                .setTitle(parts[2])
+                .build();
+        return new MediaBrowser.MediaItem(
+                description,
+                browsable
+                        ? MediaBrowser.MediaItem.FLAG_BROWSABLE
+                        : MediaBrowser.MediaItem.FLAG_PLAYABLE);
     }
 
     // ------------------------------------------------------- called by Rust
@@ -129,14 +308,136 @@ public class PlayerService extends Service {
     }
 
     /** Push the current transport state into the session and notification. */
-    public static void updateState(boolean isPlaying, String trackTitle, long posMs, long durMs) {
+    public static void updateState(
+            boolean isPlaying, String trackTitle, String trackArtist, long posMs, long durMs) {
         PlayerService self = instance;
         if (self == null) {
             return;
         }
         self.playing = isPlaying;
         self.title = trackTitle == null || trackTitle.isEmpty() ? "RustAmp" : trackTitle;
+        self.artist = trackArtist == null ? "" : trackArtist;
         self.publish(posMs, durMs);
+    }
+
+    /**
+     * The cover for the current track, as the encoded bytes Rust read out of
+     * the file, or null for a track with no artwork.
+     *
+     * <p>Decoded here and kept, because the same bitmap is handed to the
+     * session and the notification on every heartbeat and re-decoding a JPEG
+     * five times a minute to say nothing new would be silly.
+     */
+    public static void setArtwork(byte[] encoded) {
+        PlayerService self = instance;
+        if (self == null) {
+            return;
+        }
+        if (encoded == null || encoded.length == 0) {
+            self.artwork = null;
+            return;
+        }
+        try {
+            self.artwork = BitmapFactory.decodeByteArray(encoded, 0, encoded.length);
+        } catch (Throwable t) {
+            // A cover that will not decode is not worth failing playback for.
+            android.util.Log.w("RustAmp", "could not decode the cover", t);
+            self.artwork = null;
+        }
+    }
+
+    /**
+     * Go foreground from inside the service.
+     *
+     * <p>{@link #start} is the activity's way in, and needs a Context the car
+     * never gives us. When Android Auto has merely bound this service there
+     * is no activity to ask, and audio from a process with no foreground
+     * service is stopped shortly after it starts.
+     */
+    public static void ensureForeground() {
+        PlayerService self = instance;
+        if (self == null || self.foreground) {
+            return;
+        }
+        try {
+            self.startForeground(
+                    NOTIFICATION_ID,
+                    self.buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            self.foreground = true;
+            android.util.Log.i("RustAmp", "service went foreground for playback");
+        } catch (Throwable t) {
+            // Android can refuse a foreground start from the background. The
+            // music still plays; it is just more likely to be stopped.
+            android.util.Log.w("RustAmp", "could not go foreground", t);
+        }
+    }
+
+    // ---------------------------------------------------------- audio focus
+
+    /**
+     * Ask the system for audio focus, so another player stops rather than
+     * both being heard at once.
+     *
+     * <p>Returns true when playback may start. A process with no service
+     * behind it - the window opens before the service is up - has nothing to
+     * ask with, and silence would be a worse answer than a moment of overlap.
+     */
+    public static boolean requestAudioFocus() {
+        PlayerService self = instance;
+        if (self == null) {
+            return true;
+        }
+        AudioManager audio = self.getSystemService(AudioManager.class);
+        int result = audio.requestAudioFocus(self.focusRequest());
+        boolean granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        android.util.Log.i("RustAmp", "audio focus " + (granted ? "granted" : "refused"));
+        return granted;
+    }
+
+    public static void abandonAudioFocus() {
+        PlayerService self = instance;
+        if (self == null || self.focusRequest == null) {
+            return;
+        }
+        self.getSystemService(AudioManager.class).abandonAudioFocusRequest(self.focusRequest);
+    }
+
+    private AudioFocusRequest focusRequest() {
+        if (focusRequest == null) {
+            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build())
+                    // False: RustAmp turns itself down rather than stopping
+                    // for a navigation prompt, which is the whole point of
+                    // ducking in a car.
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(change -> {
+                        int mapped;
+                        switch (change) {
+                            case AudioManager.AUDIOFOCUS_GAIN:
+                                mapped = FOCUS_GAIN;
+                                break;
+                            case AudioManager.AUDIOFOCUS_LOSS:
+                                mapped = FOCUS_LOSS;
+                                break;
+                            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                                mapped = FOCUS_LOSS_TRANSIENT;
+                                break;
+                            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                                mapped = FOCUS_DUCK;
+                                break;
+                            default:
+                                return;
+                        }
+                        android.util.Log.i("RustAmp", "audio focus change " + change);
+                        nativeAudioFocus(mapped);
+                    })
+                    .build();
+        }
+        return focusRequest;
     }
 
     // --------------------------------------------------------------- detail
@@ -146,23 +447,26 @@ public class PlayerService extends Service {
             return;
         }
         session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY
-                        | PlaybackState.ACTION_PAUSE
-                        | PlaybackState.ACTION_PLAY_PAUSE
-                        | PlaybackState.ACTION_STOP
-                        | PlaybackState.ACTION_SKIP_TO_NEXT
-                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
+                .setActions(TRANSPORT_ACTIONS)
                 .setState(
                         playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                         posMs,
                         playing ? 1.0f : 0.0f)
                 .build());
 
-        session.setMetadata(new MediaMetadata.Builder()
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "RustAmp")
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, durMs)
-                .build());
+                .putString(
+                        MediaMetadata.METADATA_KEY_ARTIST,
+                        artist.isEmpty() ? "RustAmp" : artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, durMs);
+        if (artwork != null) {
+            // ALBUM_ART is what a car and the lock screen look for; ART is
+            // the older key some surfaces still read.
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork);
+        }
+        session.setMetadata(metadata.build());
 
         getSystemService(NotificationManager.class)
                 .notify(NOTIFICATION_ID, buildNotification());
@@ -185,7 +489,8 @@ public class PlayerService extends Service {
 
         return new Notification.Builder(this, CHANNEL)
                 .setContentTitle(title)
-                .setContentText("RustAmp")
+                .setContentText(artist.isEmpty() ? "RustAmp" : artist)
+                .setLargeIcon(artwork)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .addAction(new Notification.Action.Builder(
                         Icon_PREV, "Previous", transportIntent(PREV)).build())

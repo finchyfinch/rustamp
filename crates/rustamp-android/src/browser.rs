@@ -63,9 +63,22 @@ pub struct Browser {
 impl Browser {
     pub fn new(root: impl Into<PathBuf>) -> Browser {
         let root = root.into();
+        Browser::at(root.clone(), root)
+    }
+
+    /// Open `dir`, with `root` as the boundary.
+    ///
+    /// The on-screen browser walks down from the root a directory at a time,
+    /// but Android Auto jumps straight to whatever media id the car asks for,
+    /// so that id has to be checked rather than trusted: anything outside
+    /// Music lands on the root instead.
+    pub fn at(root: impl Into<PathBuf>, dir: impl Into<PathBuf>) -> Browser {
+        let root = root.into();
+        let dir = dir.into();
+        let cwd = if dir.starts_with(&root) { dir } else { root.clone() };
         let mut b = Browser {
-            cwd: root.clone(),
             root,
+            cwd,
             entries: Vec::new(),
             selected: None,
             scroll: 0,
@@ -310,6 +323,26 @@ mod tests {
         let b = Browser::new(&missing);
         assert!(b.entries().is_empty());
         assert!(b.error.is_some(), "a failed read must be reported, not shown as empty");
+    }
+
+    #[test]
+    fn opening_a_directory_outside_the_root_falls_back_to_it() {
+        // The car supplies the media id, so it cannot be trusted to stay
+        // inside Music.
+        let root = fixture("escape");
+        let b = Browser::at(&root, std::env::temp_dir());
+        assert_eq!(b.cwd(), root, "a path outside Music must land on the root");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn opening_a_subdirectory_directly_works() {
+        let root = fixture("direct");
+        let b = Browser::at(&root, root.join("Zebra Album"));
+        assert_eq!(b.cwd(), root.join("Zebra Album"));
+        let labels: Vec<&str> = b.entries().iter().map(|e| e.label.as_str()).collect();
+        assert!(labels.contains(&"deep.ogg"), "got {labels:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -18,6 +18,8 @@ pub mod tone;
 
 #[cfg(target_os = "android")]
 mod platform;
+#[cfg(target_os = "android")]
+pub mod player;
 
 use core::time::Duration;
 
@@ -110,6 +112,18 @@ pub struct Snapshot {
     pub khz: Option<u32>,
     pub stereo: bool,
     pub vis: VisFrame,
+    /// 0.0 ..= 1.0, as the volume slider shows it.
+    pub volume: f32,
+    /// -100 ..= 100, left to right.
+    pub balance: i32,
+    pub shuffle: bool,
+    pub repeat: bool,
+    pub eq_enabled: bool,
+    pub eq_auto: bool,
+    /// -12.0 ..= 12.0
+    pub eq_preamp_db: f32,
+    /// -12.0 ..= 12.0 per band.
+    pub eq_bands_db: [f32; 10],
     /// The browser's title bar text, where the playlist shows its name.
     pub list_title: String,
     /// The browser's rows, drawn by the playlist window.
@@ -131,6 +145,14 @@ impl Default for Snapshot {
             khz: None,
             stereo: true,
             vis: VisFrame { kind: VisKind::Spectrum, ..Default::default() },
+            volume: 0.75,
+            balance: 0,
+            shuffle: false,
+            repeat: false,
+            eq_enabled: false,
+            eq_auto: false,
+            eq_preamp_db: 0.0,
+            eq_bands_db: [0.0; 10],
             list_title: "Music".into(),
             rows: Vec::new(),
             status: String::new(),
@@ -186,6 +208,7 @@ pub fn demo_snapshot() -> Snapshot {
             .collect(),
         status: "5 items".into(),
         scroll: 0,
+        ..Default::default()
     }
 }
 
@@ -199,19 +222,22 @@ pub fn compose(skin: &Skin, stack: Stack, now: &Snapshot) -> Canvas {
         kbps: now.kbps,
         khz: now.khz,
         stereo: now.stereo,
-        volume: 0.74,
-        balance: 0,
-        shuffle: true,
-        repeat: false,
+        volume: now.volume,
+        balance: now.balance,
+        shuffle: now.shuffle,
+        repeat: now.repeat,
+        // All three windows are always on screen in the stack, so these are
+        // lit permanently rather than toggling anything.
         eq_open: true,
         playlist_open: true,
         vis: now.vis.clone(),
         ..Default::default()
     };
     let eq_view = EqView {
-        enabled: true,
-        preamp_db: 2.0,
-        bands_db: [0.0, 3.0, 6.0, 4.0, 0.0, -2.0, -4.0, -1.0, 3.0, 6.0],
+        enabled: now.eq_enabled,
+        auto: now.eq_auto,
+        preamp_db: now.eq_preamp_db,
+        bands_db: now.eq_bands_db,
         ..Default::default()
     };
     let pl_view = PlaylistView {
@@ -287,9 +313,23 @@ pub enum Target {
 ///
 /// `scroll` is the browser's first visible row, needed to turn a y position
 /// inside the list into an entry index.
+/// A touch position in the stack's own pixel space.
+///
+/// Deliberately unclamped: a slider drag has to keep tracking when the finger
+/// wanders off the window, which is how the desktop build behaves too.
+/// `div_euclid` rather than `/` so a position above or left of the stack
+/// floors instead of truncating toward zero, which would make the first pixel
+/// outside read as the first pixel inside.
+pub fn logical_point(stack: Stack, touch_x: f64, touch_y: f64) -> (i32, i32) {
+    let scale = stack.scale.max(1) as i32;
+    (
+        (touch_x as i32 - stack.origin.0).div_euclid(scale),
+        (touch_y as i32 - stack.origin.1).div_euclid(scale),
+    )
+}
+
 pub fn target_at(stack: Stack, touch_x: f64, touch_y: f64, scroll: usize) -> Target {
-    let lx = (touch_x as i32 - stack.origin.0) / stack.scale as i32;
-    let ly = (touch_y as i32 - stack.origin.1) / stack.scale as i32;
+    let (lx, ly) = logical_point(stack, touch_x, touch_y);
     if lx < 0 || ly < 0 || lx >= stack.logical.0 as i32 {
         return Target::None;
     }
@@ -456,6 +496,28 @@ mod tests {
     }
 
     #[test]
+    fn logical_point_maps_the_surface_back_to_skin_pixels() {
+        let stack = stack_for(1080, 2400);
+        let (ox, oy) = (stack.origin.0 as f64, stack.origin.1 as f64);
+
+        assert_eq!(logical_point(stack, ox, oy), (0, 0), "the stack's own corner");
+        assert_eq!(
+            logical_point(stack, ox + stack.scale as f64, oy),
+            (1, 0),
+            "one skin pixel is `scale` physical pixels"
+        );
+        // Dragging a slider off the left edge must read as negative. Plain
+        // integer division truncates toward zero, which would report the
+        // first pixel *outside* the window as the first pixel inside it and
+        // pin the thumb instead of letting it reach 0.
+        assert_eq!(
+            logical_point(stack, ox - 1.0, oy).0,
+            -1,
+            "just outside must floor, not truncate toward zero"
+        );
+    }
+
+    #[test]
     fn a_touch_on_the_playlist_frame_is_not_a_row() {
         let stack = stack_for(1080, 2400);
         // The playlist title bar, well above the list area.
@@ -493,19 +555,23 @@ mod android {
     use winit::application::ApplicationHandler;
     use winit::event::{TouchPhase, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+    use winit::keyboard::{Key, NamedKey};
     use winit::platform::android::activity::AndroidApp;
     use winit::platform::android::EventLoopBuilderExtAndroid;
     use winit::window::{Window, WindowId};
 
     use rustamp_audio::vis::Analyzer;
-    use rustamp_audio::{output_devices, Engine, PlaybackState};
+    use rustamp_audio::{output_devices, PlaybackState};
     use rustamp_skin::Skin;
     use rustamp_ui::layout::{self, PLAYLIST_ROW_H};
     use rustamp_ui::view::{PlaylistRow, Transport, Widget};
 
-    use super::browser::{Activate, Browser};
-    use super::platform::{self, Action, Permission};
-    use super::{compose, stack_for, target_at, tone, Snapshot, Stack, Target, BUILTIN_SKIN};
+    use super::browser::Activate;
+    use super::platform::{self, Permission};
+    use super::player;
+    use super::{
+        compose, logical_point, stack_for, target_at, tone, Snapshot, Stack, Target, BUILTIN_SKIN,
+    };
 
     /// Redraw pace while playing. The desktop build uses the same 33ms.
     const FRAME: Duration = Duration::from_millis(33);
@@ -513,96 +579,104 @@ mod android {
     /// `NativeActivity` gives us no callback, so this is a poll - but at 30fps
     /// it would attach to the JVM thirty times a second for nothing.
     const PERMISSION_POLL: Duration = Duration::from_millis(400);
+    /// How much one press of a volume key moves the slider.
+    const VOLUME_STEP: f32 = 1.0 / 15.0;
+
+    /// A slider the finger is currently holding.
+    ///
+    /// Winamp's sliders track the finger until it lifts, even once it has left
+    /// the window, so a press has to be remembered rather than hit-tested
+    /// afresh on every move.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Drag {
+        Position,
+        Volume,
+        Balance,
+        EqPreamp,
+        EqBand(usize),
+    }
+
+    /// What the playlist window needs from the browser, copied out so the
+    /// player's lock is not held for the length of a frame.
+    struct Listing {
+        title: String,
+        scroll: usize,
+        error: Option<String>,
+        count: usize,
+        rows: Vec<PlaylistRow>,
+    }
 
     struct Spike {
         skin: Skin,
-        engine: Engine,
         analyzer: Analyzer,
         now: Snapshot,
         /// Kept for the JNI calls, which need the VM and activity pointers.
         app: AndroidApp,
-        browser: Option<Browser>,
         perm: Permission,
         /// When the dialog was raised, or `None` if it has not been. The
         /// dialog is only ever raised once, and the time is kept because
         /// there is no callback to say whether it has been answered yet.
         asked_at: Option<Instant>,
         next_perm_check: Instant,
-        /// The track handed to the engine, so the browser can mark it.
-        playing: Option<PathBuf>,
-        /// The generated sweep, played when there is nothing on the device.
-        tone: PathBuf,
-        /// Where pause left off, because resuming has to reopen the file.
-        paused_at: Option<Duration>,
         /// Touch tracking, to tell a tap from a scroll.
         touch_start: Option<(f64, f64)>,
         touch_last_y: f64,
         dragged: bool,
+        /// The slider the finger is holding, if any.
+        drag: Option<Drag>,
         /// The foreground service is started once the activity is up, not
         /// from `android_main`, which runs before there is anything on screen.
         service_started: bool,
-        /// What the notification was last told, so it is only re-posted when
-        /// it would actually say something different.
-        last_pushed: Option<(bool, String)>,
-        next_state_push: Instant,
         window: Option<Arc<Window>>,
         surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
         stack: Option<Stack>,
     }
 
     impl Spike {
-        /// Pull the engine's current state into the snapshot the frame draws
+        /// Pull the player's current state into the snapshot the frame draws
         /// from, and advance the spectrum analyser.
+        ///
+        /// This reads rather than decides. Playback is driven by the pump
+        /// thread, so the same frame is drawn whether the last command came
+        /// from this screen, the notification or the car - and the screen can
+        /// go away entirely without the music noticing.
         fn tick(&mut self) {
-            // Anything the lock screen, notification or a headset asked for
-            // since the last frame. Handled here rather than on the Java
-            // thread that raised it, so the engine is only ever driven from
-            // this one.
-            for action in platform::take_actions() {
-                match action {
-                    Action::Play => self.start_or_resume(),
-                    Action::Pause => {
-                        if self.engine.state() == PlaybackState::Playing {
-                            self.paused_at = Some(self.engine.position());
-                            self.engine.pause();
-                        } else {
-                            self.start_or_resume();
-                        }
-                    }
-                    Action::Stop => {
-                        self.paused_at = None;
-                        self.engine.stop();
-                    }
-                    Action::Next => self.skip(1),
-                    Action::Prev => self.skip(-1),
+            let now = &mut self.now;
+            let analyzer = &mut self.analyzer;
+            player::with_player(|p| {
+                let state = p.engine.state();
+                now.transport = match state {
+                    PlaybackState::Playing => Transport::Playing,
+                    PlaybackState::Paused => Transport::Paused,
+                    _ => Transport::Stopped,
+                };
+                now.position = p.engine.position();
+                now.duration = p.engine.duration();
+                now.title = p.title.clone();
+                now.volume = p.volume;
+                now.balance = p.balance;
+                now.shuffle = p.shuffle;
+                now.repeat = p.repeat;
+                now.eq_enabled = p.eq.enabled;
+                now.eq_preamp_db = p.eq.preamp_db;
+                now.eq_bands_db = p.eq.bands_db;
+
+                let rate = p.engine.sample_rate();
+                now.khz = (rate > 0).then(|| rate / 1000);
+                let kbps = p.engine.bitrate_kbps();
+                now.kbps = (kbps > 0).then_some(kbps);
+                now.stereo = p.engine.channels() >= 2;
+
+                // The analyser reads the same tap the desktop build does, so
+                // the bars are driven by the audio actually leaving the
+                // device.
+                analyzer.set_bands(now.vis.style.bars.bar_count(layout::main::VISUALIZER.w));
+                if state == PlaybackState::Playing {
+                    analyzer.update(p.engine.vis_tap(), rate.max(44_100), FRAME.as_secs_f32());
+                } else {
+                    analyzer.reset();
                 }
-            }
-
-            let state = self.engine.state();
-            self.now.transport = match state {
-                PlaybackState::Playing => Transport::Playing,
-                PlaybackState::Paused => Transport::Paused,
-                _ => Transport::Stopped,
-            };
-            self.now.position = self.engine.position();
-            self.now.duration = self.engine.duration();
-
-            let rate = self.engine.sample_rate();
-            self.now.khz = (rate > 0).then(|| rate / 1000);
-            let kbps = self.engine.bitrate_kbps();
-            self.now.kbps = (kbps > 0).then_some(kbps);
-            self.now.stereo = self.engine.channels() >= 2;
-
-            // The analyser reads the same tap the desktop build does, so the
-            // bars are driven by the audio actually leaving the device.
-            self.analyzer
-                .set_bands(self.now.vis.style.bars.bar_count(layout::main::VISUALIZER.w));
-            if state == PlaybackState::Playing {
-                self.analyzer
-                    .update(self.engine.vis_tap(), rate.max(44_100), FRAME.as_secs_f32());
-            } else {
-                self.analyzer.reset();
-            }
+            });
 
             let vis = &mut self.now.vis;
             vis.bars.clear();
@@ -614,67 +688,7 @@ mod android {
             vis.peak_left = self.analyzer.peak_left;
             vis.peak_right = self.analyzer.peak_right;
 
-            if let Some(err) = self.engine.take_error() {
-                log::error!("engine: {err}");
-            }
-            if self.engine.take_track_ended() {
-                log::info!("track ended");
-            }
-
             self.update_storage();
-            self.push_state();
-        }
-
-        /// Tell the MediaSession and notification what the player is doing.
-        ///
-        /// Re-posting a notification thirty times a second would be absurd, so
-        /// this only speaks up when the transport or the track changes - plus
-        /// a slow heartbeat, because the system extrapolates the position from
-        /// the last state it was given and will drift from a seek otherwise.
-        fn push_state(&mut self) {
-            if !self.service_started {
-                return;
-            }
-            let playing = self.now.transport == Transport::Playing;
-            let current = (playing, self.now.title.clone());
-            let due = Instant::now() >= self.next_state_push;
-            if !due && self.last_pushed.as_ref() == Some(&current) {
-                return;
-            }
-            platform::update_state(
-                &self.app,
-                playing,
-                &current.1,
-                self.now.position.as_millis() as i64,
-                self.now.duration.unwrap_or_default().as_millis() as i64,
-            );
-            self.last_pushed = Some(current);
-            self.next_state_push = Instant::now() + Duration::from_secs(5);
-        }
-
-        /// Move to the next or previous track in the folder being browsed.
-        fn skip(&mut self, delta: i32) {
-            let tracks = match &self.browser {
-                Some(b) => b.audio_paths(),
-                None => return,
-            };
-            if tracks.is_empty() {
-                return;
-            }
-            // Without a current track, Next starts at the top and Previous at
-            // the bottom, which is what a transport button is expected to do.
-            let next = match self.playing.as_ref().and_then(|p| {
-                tracks.iter().position(|t| t == p)
-            }) {
-                Some(i) => i as i32 + delta,
-                None if delta > 0 => 0,
-                None => tracks.len() as i32 - 1,
-            };
-            if next < 0 || next >= tracks.len() as i32 {
-                log::info!("no track {} of {}", next, tracks.len());
-                return;
-            }
-            self.play_file(tracks[next as usize].clone());
         }
 
         /// Get the audio-read permission, then open the Music folder.
@@ -684,7 +698,11 @@ mod android {
         /// Java again on a later frame - hence the poll rather than a
         /// callback. It stops as soon as the browser exists.
         fn update_storage(&mut self) {
-            if self.browser.is_none() && Instant::now() >= self.next_perm_check {
+            // Asking stops when the permission is granted, not when a
+            // browser exists: the car can have opened one already in this
+            // process, and a listing of nothing is not a reason to leave the
+            // user un-prompted.
+            if self.perm != Permission::Granted && Instant::now() >= self.next_perm_check {
                 self.next_perm_check = Instant::now() + PERMISSION_POLL;
                 let before = self.perm;
                 self.perm = platform::permission_state(&self.app, platform::audio_permission_name());
@@ -694,14 +712,20 @@ mod android {
                 match self.perm {
                     Permission::Granted => {
                         let dir = platform::music_dir(&self.app);
-                        let b = Browser::new(dir);
-                        log::info!(
-                            "opened {} with {} entries (error: {:?})",
-                            b.cwd().display(),
-                            b.entries().len(),
-                            b.error
-                        );
-                        self.browser = Some(b);
+                        // The car browses on a binder thread with no access to
+                        // this one, so it reads the root from there.
+                        platform::set_music_root(&dir);
+                        player::with_player(|p| {
+                            p.ensure_browser();
+                            if let Some(b) = &p.browser {
+                                log::info!(
+                                    "opened {} with {} entries (error: {:?})",
+                                    b.cwd().display(),
+                                    b.entries().len(),
+                                    b.error
+                                );
+                            }
+                        });
                     }
                     Permission::Denied if self.asked_at.is_none() => {
                         self.asked_at = Some(Instant::now());
@@ -721,24 +745,37 @@ mod android {
                 playing: false,
             };
 
-            match &self.browser {
-                Some(b) => {
-                    self.now.list_title = b.title();
-                    self.now.scroll = b.scroll;
-                    match &b.error {
+            // Copied out under the lock rather than drawn from under it: the
+            // pump wants the player back, and a frame's worth of rows is
+            // cheap next to holding it for the whole of one.
+            let listing = player::with_player(|p| {
+                p.browser.as_ref().map(|b| Listing {
+                    title: b.title(),
+                    scroll: b.scroll,
+                    error: b.error.clone(),
+                    count: b.entries().len(),
+                    rows: b.rows(p.playing.as_deref()),
+                })
+            });
+
+            match listing {
+                Some(l) => {
+                    self.now.list_title = l.title;
+                    self.now.scroll = l.scroll;
+                    match l.error {
                         // Saying why beats an empty list that looks like an
                         // empty folder.
                         Some(e) => {
-                            self.now.rows = vec![note(e)];
+                            self.now.rows = vec![note(&e)];
                             self.now.status = "error".into();
                         }
-                        None if b.entries().is_empty() => {
+                        None if l.count == 0 => {
                             self.now.rows = vec![note("No audio files here")];
                             self.now.status = "0".into();
                         }
                         None => {
-                            self.now.rows = b.rows(self.playing.as_deref());
-                            self.now.status = b.entries().len().to_string();
+                            self.now.rows = l.rows;
+                            self.now.status = l.count.to_string();
                         }
                     }
                 }
@@ -769,43 +806,106 @@ mod android {
             }
         }
 
-        /// Begin playing, or pick up from where pause left off.
-        ///
-        /// Resuming cannot just call `Engine::play`. cpal's AAudio backend on
-        /// Android will not restart a stream that has been paused:
-        /// `Stream::play` returns an error, the engine reports "could not
-        /// start the output stream", and the audio never comes back. Stop
-        /// followed by play works, because that opens a fresh stream, so
-        /// resume reloads the file and seeks back to where it stopped.
-        ///
-        /// The real port should fix this in `rustamp-audio` instead - most
-        /// likely by holding the stream open and feeding it silence while
-        /// paused, so there is no gap and no reopen.
-        fn start_or_resume(&mut self) {
-            let at = self.paused_at.take();
-            // Whatever was last chosen in the browser, or the generated sweep
-            // when nothing has been picked yet.
-            let path = self.playing.clone().unwrap_or_else(|| self.tone.clone());
-            self.engine.load(&path, true);
-            if let Some(at) = at {
-                self.engine.seek(at.as_secs_f64());
-                log::info!("resumed by reopening the stream at {:.1}s", at.as_secs_f64());
+        /// Apply the held slider at the current finger position.
+        fn apply_drag(&mut self, stack: Stack, x: f64, y: f64) {
+            let Some(drag) = self.drag else { return };
+            let (lx, ly) = logical_point(stack, x, y);
+            // The equalizer's own coordinates start one window down.
+            let eq_y = ly - layout::WINDOW_H as i32;
+
+            match drag {
+                Drag::Position => {
+                    let f = layout::slider_fraction(
+                        lx,
+                        layout::main::POSITION,
+                        layout::main::POSITION_TRAVEL,
+                        29,
+                    );
+                    player::with_player(|p| {
+                        // Seeking needs a length to seek within; a stream
+                        // that has not reported one yet ignores the drag.
+                        if let Some(duration) = p.engine.duration() {
+                            p.seek(duration.as_secs_f64() * f as f64);
+                        }
+                    });
+                }
+                Drag::Volume => {
+                    let f = layout::slider_fraction(
+                        lx,
+                        layout::main::VOLUME,
+                        layout::main::VOLUME_TRAVEL,
+                        14,
+                    );
+                    player::with_player(|p| p.set_volume(f));
+                }
+                Drag::Balance => {
+                    let f = layout::slider_fraction(
+                        lx,
+                        layout::main::BALANCE,
+                        layout::main::BALANCE_TRAVEL,
+                        14,
+                    );
+                    let mut balance = ((f * 200.0) - 100.0).round() as i32;
+                    // Snap to centre near the middle, as Winamp does.
+                    if balance.abs() < 12 {
+                        balance = 0;
+                    }
+                    player::with_player(|p| p.set_balance(balance));
+                }
+                Drag::EqPreamp => {
+                    let f = layout::vertical_fraction(
+                        eq_y,
+                        layout::eq::PREAMP,
+                        layout::eq::SLIDER_TRAVEL,
+                        11,
+                    );
+                    player::with_player(|p| {
+                        p.eq.preamp_db = f * 24.0 - 12.0;
+                        p.apply_eq();
+                    });
+                }
+                Drag::EqBand(i) => {
+                    let f = layout::vertical_fraction(
+                        eq_y,
+                        layout::eq::band(i),
+                        layout::eq::SLIDER_TRAVEL,
+                        11,
+                    );
+                    player::with_player(|p| {
+                        if let Some(slot) = p.eq.bands_db.get_mut(i) {
+                            *slot = f * 24.0 - 12.0;
+                        }
+                        p.apply_eq();
+                    });
+                }
             }
         }
 
-        fn play_file(&mut self, path: PathBuf) {
-            log::info!("playing {}", path.display());
-            self.paused_at = None;
-            self.now.title = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            self.engine.load(&path, true);
-            self.playing = Some(path);
+        /// Begin a slider drag if the touch landed on one.
+        fn begin_drag(&mut self, stack: Stack, x: f64, y: f64) -> bool {
+            let scroll = player::with_player(|p| p.browser.as_ref().map_or(0, |b| b.scroll));
+            self.drag = match target_at(stack, x, y, scroll) {
+                Target::Main(Widget::Position) => Some(Drag::Position),
+                Target::Main(Widget::Volume) => Some(Drag::Volume),
+                Target::Main(Widget::Balance) => Some(Drag::Balance),
+                Target::Eq(Widget::EqPreamp) => Some(Drag::EqPreamp),
+                Target::Eq(Widget::EqBand(i)) => Some(Drag::EqBand(i)),
+                _ => None,
+            };
+            if self.drag.is_some() {
+                // Winamp jumps the thumb to the press, so the value changes
+                // before the finger has moved at all.
+                self.apply_drag(stack, x, y);
+                self.tick();
+                self.redraw();
+                return true;
+            }
+            false
         }
 
-        /// A touch is a tap or a scroll, and which it is only becomes clear
-        /// once the finger moves - so the decision is made on release.
+        /// A touch is a slider drag, a list scroll, or a tap. A slider is
+        /// known at once from where the finger went down; the other two only
+        /// become clear once it moves, so they are decided on release.
         fn on_touch(&mut self, touch: winit::event::Touch) {
             let Some(stack) = self.stack else { return };
             let row_px = (PLAYLIST_ROW_H * stack.scale) as f64;
@@ -814,8 +914,15 @@ mod android {
                     self.touch_start = Some((touch.location.x, touch.location.y));
                     self.touch_last_y = touch.location.y;
                     self.dragged = false;
+                    self.begin_drag(stack, touch.location.x, touch.location.y);
                 }
                 TouchPhase::Moved => {
+                    if self.drag.is_some() {
+                        self.apply_drag(stack, touch.location.x, touch.location.y);
+                        self.tick();
+                        self.redraw();
+                        return;
+                    }
                     let dy = touch.location.y - self.touch_last_y;
                     if dy.abs() < row_px {
                         return;
@@ -824,58 +931,99 @@ mod android {
                     self.touch_last_y += rows as f64 * row_px;
                     self.dragged = true;
                     let visible = stack.playlist.visible_rows();
-                    if let Some(b) = &mut self.browser {
+                    player::with_player(|p| if let Some(b) = &mut p.browser {
                         // Dragging down pulls earlier rows into view, so the
                         // index of the first visible row goes *down*.
                         b.scroll_by(-rows, visible);
-                    }
+                    });
                     self.tick();
                     self.redraw();
                 }
                 TouchPhase::Ended => {
-                    let Some((sx, sy)) = self.touch_start.take() else {
+                    let start = self.touch_start.take();
+                    if self.drag.is_some() {
+                        // Android's last Moved can fall well short of where
+                        // the finger actually lifted - a 200px swipe settled
+                        // about 50px behind. Applying the release position
+                        // before ending the drag is what makes a slider land
+                        // where you let go of it.
+                        self.apply_drag(stack, touch.location.x, touch.location.y);
+                        self.drag = None;
+                        self.tick();
+                        self.redraw();
                         return;
-                    };
+                    }
+                    let Some((sx, sy)) = start else { return };
                     // A drag that scrolled the list must not also open
                     // whatever happened to be under the finger.
                     if !self.dragged {
                         self.on_tap(stack, sx, sy);
                     }
                 }
-                TouchPhase::Cancelled => self.touch_start = None,
+                TouchPhase::Cancelled => {
+                    self.touch_start = None;
+                    self.drag = None;
+                }
             }
         }
 
         fn on_tap(&mut self, stack: Stack, x: f64, y: f64) {
-            let scroll = self.browser.as_ref().map_or(0, |b| b.scroll);
+            let scroll = player::with_player(|p| p.browser.as_ref().map_or(0, |b| b.scroll));
             let target = target_at(stack, x, y, scroll);
             log::info!("tap at ({x:.0}, {y:.0}) -> {target:?}");
             match target {
-                Target::Main(Widget::Play) => self.start_or_resume(),
-                Target::Main(Widget::Pause) => {
-                    if self.engine.state() == PlaybackState::Playing {
-                        self.paused_at = Some(self.engine.position());
-                        self.engine.pause();
-                    } else {
-                        self.start_or_resume();
-                    }
+                Target::Main(Widget::Play) => player::with_player(|p| p.start_or_resume()),
+                Target::Main(Widget::Pause) => player::with_player(|p| p.toggle_pause()),
+                Target::Main(Widget::Stop) => player::with_player(|p| p.stop()),
+                Target::Main(Widget::Next) => player::with_player(|p| p.skip(1)),
+                Target::Main(Widget::Previous) => player::with_player(|p| p.skip(-1)),
+                Target::Main(Widget::Shuffle) => {
+                    let on = player::with_player(|p| {
+                        p.shuffle = !p.shuffle;
+                        p.shuffle
+                    });
+                    log::info!("shuffle {on}");
                 }
-                Target::Main(Widget::Stop) => {
-                    self.paused_at = None;
-                    self.engine.stop();
+                Target::Main(Widget::Repeat) => {
+                    let on = player::with_player(|p| {
+                        p.repeat = !p.repeat;
+                        p.repeat
+                    });
+                    log::info!("repeat {on}");
+                }
+                Target::Eq(Widget::EqOn) => {
+                    player::with_player(|p| {
+                        p.eq.enabled = !p.eq.enabled;
+                        p.apply_eq();
+                    });
+                }
+                Target::Eq(Widget::EqAuto) => {
+                    // Nothing reads this yet - the desktop uses it to load a
+                    // per-track preset, which needs the preset store the
+                    // spike has no equivalent of. The button still latches so
+                    // it is not a control that silently ignores you.
+                    self.now.eq_auto = !self.now.eq_auto;
                 }
                 Target::Row(i) => {
-                    // The browser borrow has to end before `play_file` can
-                    // touch the rest of `self`.
-                    let action = self.browser.as_mut().map(|b| b.activate(i));
-                    match action {
-                        Some(Activate::Play(path)) => self.play_file(path),
-                        Some(Activate::Navigated) => {
-                            if let Some(b) = &self.browser {
-                                log::info!("entered {}", b.cwd().display());
+                    let moved = player::with_player(|p| {
+                        // The browser borrow has to end before `play_file`
+                        // can touch the rest of the player.
+                        match p.browser.as_mut().map(|b| b.activate(i)) {
+                            Some(Activate::Play(path)) => {
+                                p.play_file(path);
+                                true
                             }
+                            Some(Activate::Navigated) => {
+                                if let Some(b) = &p.browser {
+                                    log::info!("entered {}", b.cwd().display());
+                                }
+                                true
+                            }
+                            _ => false,
                         }
-                        _ => return,
+                    });
+                    if !moved {
+                        return;
                     }
                 }
                 _ => return,
@@ -1000,7 +1148,7 @@ mod android {
             // when the player is really going away - otherwise its
             // notification sits there with nothing behind it.
             log::info!("exiting; stopping the foreground service");
-            self.engine.stop();
+            player::with_player(|p| p.stop());
             platform::stop_service(&self.app);
         }
 
@@ -1017,6 +1165,27 @@ mod android {
                 WindowEvent::CloseRequested => el.exit(),
                 WindowEvent::Resized(_) | WindowEvent::RedrawRequested => self.redraw(),
                 WindowEvent::Touch(touch) => self.on_touch(touch),
+                // The volume rocker drives RustAmp's own slider rather than
+                // the system stream. This only applies while the player is in
+                // front: `handle_volume_keys` on the event loop asks Android
+                // to deliver the keys here instead of acting on them, so
+                // elsewhere - and from the notification - they behave
+                // normally again.
+                WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                    let step = match &event.logical_key {
+                        Key::Named(NamedKey::AudioVolumeUp) => VOLUME_STEP,
+                        Key::Named(NamedKey::AudioVolumeDown) => -VOLUME_STEP,
+                        _ => return,
+                    };
+                    let volume = player::with_player(|p| {
+                        let volume = p.volume + step;
+                        p.set_volume(volume);
+                        p.volume
+                    });
+                    log::info!("volume key -> {volume:.2}");
+                    self.tick();
+                    self.redraw();
+                }
                 _ => {}
             }
         }
@@ -1041,11 +1210,7 @@ mod android {
     }
 
     pub fn main(app: AndroidApp) {
-        android_logger::init_once(
-            android_logger::Config::default()
-                .with_max_level(log::LevelFilter::Info)
-                .with_tag("RustAmp"),
-        );
+        platform::init_logging();
         log::info!("RustAmp spike starting");
 
         let skin = match Skin::from_archive(BUILTIN_SKIN, "base-2.91".into()) {
@@ -1084,18 +1249,34 @@ mod android {
             log::info!("output device: {:?} default={}", d.name, d.is_default);
         }
 
-        let engine = Engine::new();
-        engine.set_volume(0.8);
-        // Loaded but not started: the browser is the way in now, and the
-        // sweep is only the fallback for a device with no music on it.
-        engine.load(&tone_path, false);
+        let now = Snapshot {
+            title: "RustAmp Android spike".into(),
+            ..Default::default()
+        };
+
+        // The player may already exist: the car can bind the service, and
+        // the pump can be playing, before anyone opens the window.
+        player::with_player(|p| {
+            p.tone = Some(tone_path.clone());
+            if p.playing.is_none() {
+                // Loaded but not started: the browser is the way in now, and
+                // the sweep is only the fallback for a device with no music.
+                p.engine.load(&tone_path, false);
+            }
+        });
+        player::ensure_pump();
         log::info!("engine started");
 
         // The event loop takes the app, and the JNI calls need it too.
         let app_for_jni = app.clone();
         log::info!("android sdk {}", AndroidApp::sdk_version());
 
-        let event_loop = match EventLoop::builder().with_android_app(app).build() {
+        let mut builder = EventLoop::builder();
+        builder.with_android_app(app);
+        // Ask Android to hand us the volume rocker instead of acting on it,
+        // so it moves RustAmp's slider.
+        builder.handle_volume_keys();
+        let event_loop = match builder.build() {
             Ok(el) => el,
             Err(e) => {
                 log::error!("could not build the event loop: {e}");
@@ -1106,27 +1287,18 @@ mod android {
 
         let mut spike = Spike {
             skin,
-            engine,
             analyzer: Analyzer::new(),
-            now: Snapshot {
-                title: "RustAmp Android spike".into(),
-                ..Default::default()
-            },
+            now,
             app: app_for_jni,
-            browser: None,
             perm: Permission::Unknown,
             asked_at: None,
             // Check straight away rather than after the first poll interval.
             next_perm_check: Instant::now(),
-            playing: None,
-            tone: tone_path,
-            paused_at: None,
             touch_start: None,
             touch_last_y: 0.0,
             dragged: false,
+            drag: None,
             service_started: false,
-            last_pushed: None,
-            next_state_push: Instant::now(),
             window: None,
             surface: None,
             stack: None,

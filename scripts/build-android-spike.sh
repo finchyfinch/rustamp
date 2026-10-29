@@ -36,6 +36,7 @@ export ANDROID_HOME="$SDK"
 OUT="packaging/android/build"
 JNI="packaging/android/jniLibs"
 JAVA_SRC="packaging/android/java"
+RES="packaging/android/res"
 CLASSES="$OUT/classes"
 DEX="$OUT/dex"
 STAGE="$OUT/stage"
@@ -93,13 +94,20 @@ for abi in "${ABIS[@]}"; do
 done
 cp "$DEX/classes.dex" "$STAGE/classes.dex"
 
+# Android Auto needs a real XML resource (automotive_app_desc) to advertise
+# itself to the car, so resources now have to be compiled before linking.
+echo "==> aapt2 compile"
+rm -f "$OUT/resources.zip"
+"$BT/aapt2.exe" compile --dir "$RES" -o "$OUT/resources.zip"
+
 echo "==> aapt2 link"
 "$BT/aapt2.exe" link \
     -o "$APK_UNSIGNED" \
     -I "$ANDROID_JAR" \
     --manifest packaging/android/AndroidManifest.xml \
     --min-sdk-version "$MIN_SDK" \
-    --target-sdk-version "$TARGET_SDK"
+    --target-sdk-version "$TARGET_SDK" \
+    "$OUT/resources.zip"
 
 echo "==> adding native libraries and classes.dex"
 # -M so jar does not insert a manifest of its own into the APK.

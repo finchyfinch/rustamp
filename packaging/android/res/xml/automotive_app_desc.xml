@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  How Android Auto decides what kind of app this is. Without this file, and
+  the com.google.android.gms.car.application meta-data in the manifest that
+  points at it, the car never offers RustAmp at all - the MediaBrowserService
+  alone is not enough.
+-->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>
