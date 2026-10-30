@@ -6,7 +6,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -121,6 +125,9 @@ public class PlayerService extends MediaBrowserService {
     /** Tell Rust the system gave audio focus away, or handed it back. */
     private static native void nativeAudioFocus(int change);
 
+    /** Tell Rust the set of audio output devices changed. */
+    private static native void nativeOutputChanged();
+
     /** The media id the car starts from. */
     private static final String ROOT_ID = "__root__";
 
@@ -148,6 +155,8 @@ public class PlayerService extends MediaBrowserService {
     private boolean foreground;
     /** Built once and reused, because abandoning needs the same object. */
     private AudioFocusRequest focusRequest;
+    private AudioDeviceCallback deviceCallback;
+    private BroadcastReceiver noisyReceiver;
 
     // ------------------------------------------------------------ lifecycle
 
@@ -200,6 +209,8 @@ public class PlayerService extends MediaBrowserService {
                 .setState(PlaybackState.STATE_STOPPED, 0L, 0.0f)
                 .build());
 
+        watchAudioRouting();
+
         // MediaBrowserService hands this token to every client that connects,
         // which is how the car finds the transport controls.
         setSessionToken(session.getSessionToken());
@@ -223,8 +234,53 @@ public class PlayerService extends MediaBrowserService {
         return START_STICKY;
     }
 
+    /**
+     * Follow the audio output as it changes underneath us.
+     *
+     * <p>Two different things, and both are needed. BECOMING_NOISY is the
+     * broadcast Android sends when sound is about to fall back to the phone
+     * speaker - unplugging from the car, pulling out headphones - and the
+     * expected answer is to pause rather than start blaring. The device
+     * callback is what says the route itself changed, which is when the cpal
+     * stream has to be rebuilt: it stays bound to the device it was opened
+     * on, so otherwise playback carries on into a device that is gone.
+     */
+    private void watchAudioRouting() {
+        noisyReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(android.content.Context c, Intent i) {
+                android.util.Log.i("RustAmp", "audio becoming noisy; pausing");
+                nativeTransport(PAUSE);
+            }
+        };
+        registerReceiver(
+                noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+
+        deviceCallback = new AudioDeviceCallback() {
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                android.util.Log.i("RustAmp", "audio devices added: " + added.length);
+                nativeOutputChanged();
+            }
+
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+                android.util.Log.i("RustAmp", "audio devices removed: " + removed.length);
+                nativeOutputChanged();
+            }
+        };
+        // Null handler: delivered on the main thread, which only queues for
+        // the playback pump anyway.
+        getSystemService(AudioManager.class).registerAudioDeviceCallback(deviceCallback, null);
+    }
+
     @Override
     public void onDestroy() {
+        if (noisyReceiver != null) {
+            unregisterReceiver(noisyReceiver);
+            noisyReceiver = null;
+        }
+        if (deviceCallback != null) {
+            getSystemService(AudioManager.class).unregisterAudioDeviceCallback(deviceCallback);
+            deviceCallback = null;
+        }
         if (session != null) {
             session.setActive(false);
             session.release();

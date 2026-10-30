@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use rustamp_audio::{Engine, EqSettings, PlaybackState};
 
-use crate::browser::Browser;
+use crate::browser::{self, Browser};
 use crate::platform::{self, Action, Focus};
 
 /// How often the pump looks at playback. Fast enough that the end of a track
@@ -68,6 +68,18 @@ pub struct Player {
     /// stays what the user set, and this is applied on top of it.
     ducked: bool,
 
+    /// What Next, Previous and shuffle move through.
+    ///
+    /// Held apart from the browser so that playing an artist keeps playing
+    /// their albums while the list on screen is somewhere else entirely -
+    /// which is the whole point of choosing a folder rather than a track.
+    /// Empty means "whatever folder is open", the behaviour from before
+    /// there was a queue.
+    queue: Vec<PathBuf>,
+    /// What the queue was built from, for the log and for knowing whether a
+    /// folder is already playing.
+    queue_root: Option<PathBuf>,
+
     /// What the MediaSession was last told, so it is only spoken to when it
     /// would hear something different.
     last_pushed: Option<(bool, String)>,
@@ -101,6 +113,8 @@ impl Player {
             holds_focus: false,
             paused_by_focus: false,
             ducked: false,
+            queue: Vec::new(),
+            queue_root: None,
             last_pushed: None,
             next_state_push: Instant::now(),
             art_for: None,
@@ -229,12 +243,53 @@ impl Player {
     }
 
     /// Move to the next or previous track in the folder being browsed.
-    pub fn skip(&mut self, delta: i32) {
+    /// What Next, Previous and shuffle move through: the queue if a folder
+    /// was chosen, otherwise the folder on screen.
+    fn tracks(&mut self) -> Vec<PathBuf> {
+        if !self.queue.is_empty() {
+            return self.queue.clone();
+        }
         self.ensure_browser();
-        let tracks = match &self.browser {
+        match &self.browser {
             Some(b) => b.audio_paths(),
-            None => return,
-        };
+            None => Vec::new(),
+        }
+    }
+
+    /// Play everything under `dir`, however deep.
+    ///
+    /// With shuffle on this starts somewhere random in the folder rather than
+    /// at the first track, which is what choosing an artist and pressing
+    /// shuffle is asking for.
+    pub fn play_folder(&mut self, dir: &Path) {
+        let tracks = browser::audio_paths_under(dir);
+        if tracks.is_empty() {
+            log::info!("nothing to play under {}", dir.display());
+            return;
+        }
+        log::info!("queued {} tracks under {}", tracks.len(), dir.display());
+        self.queue = tracks;
+        self.queue_root = Some(dir.to_path_buf());
+        if self.shuffle {
+            self.playing = None;
+            self.play_random();
+        } else {
+            let first = self.queue[0].clone();
+            self.play_file(first);
+        }
+    }
+
+    /// Go back to following the folder on screen.
+    pub fn clear_queue(&mut self) {
+        if self.queue_root.is_some() {
+            log::info!("queue cleared; following the open folder again");
+        }
+        self.queue.clear();
+        self.queue_root = None;
+    }
+
+    pub fn skip(&mut self, delta: i32) {
+        let tracks = self.tracks();
         if tracks.is_empty() {
             return;
         }
@@ -275,11 +330,7 @@ impl Player {
     }
 
     pub fn play_random(&mut self) {
-        self.ensure_browser();
-        let tracks = match &self.browser {
-            Some(b) => b.audio_paths(),
-            None => return,
-        };
+        let tracks = self.tracks();
         if tracks.is_empty() {
             return;
         }
@@ -409,6 +460,15 @@ impl Player {
             self.on_focus(change);
         }
 
+        // The route changed under us. The stream stays bound to the device
+        // it was opened on, so without this the music plays on into a car
+        // that is no longer plugged in - the position advances and nothing
+        // comes out of anything.
+        if platform::take_output_changed() {
+            log::info!("audio route changed; reopening the output");
+            self.engine.reopen_output();
+        }
+
         for action in platform::take_actions() {
             match action {
                 Action::Play => self.start_or_resume(),
@@ -422,7 +482,11 @@ impl Player {
                     self.paused_by_focus = false;
                 }
                 Action::Stop => self.stop(),
-                Action::Next => self.skip(1),
+                // The same as the button: with shuffle on, the car's Next
+                // and a headset's double-press pick at random too.
+                Action::Next => self.advance(),
+                // Previous stays in order. There is no history to step back
+                // through, and a random track is not a previous one.
                 Action::Prev => self.skip(-1),
             }
         }
@@ -430,8 +494,14 @@ impl Player {
         // Tracks chosen in the car. Taking only the last avoids churning
         // through a burst of taps, and the newest is what was meant.
         if let Some(path) = platform::take_play_requests().pop() {
-            self.follow_in_browser(&path);
-            self.play_file(path);
+            if path.is_dir() {
+                // The car's "Play all" row hands back the folder itself.
+                self.play_folder(&path);
+            } else {
+                self.clear_queue();
+                self.follow_in_browser(&path);
+                self.play_file(path);
+            }
         }
 
         if let Some(err) = self.engine.take_error() {

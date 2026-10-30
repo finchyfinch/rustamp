@@ -46,6 +46,61 @@ pub enum Activate {
     Nothing,
 }
 
+/// How deep a folder tree is followed.
+///
+/// Artist/Album/Disc is three; the limit only stops a symlink loop or a
+/// pathological tree from walking forever while the user waits.
+const MAX_DEPTH: u32 = 8;
+
+/// Every track under `dir`, however deep, in the order the browser would show
+/// them folder by folder.
+///
+/// This is what "play this folder" has to mean for a collection organised as
+/// Artist/Album/track: choosing the artist should play the lot, not the
+/// handful of loose files that happen to sit at the top.
+pub fn audio_paths_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    collect_audio(dir, 0, &mut out);
+    out
+}
+
+/// Depth-first, tracks before subfolders, each sorted the case-insensitive
+/// way the browser lists them - so an unshuffled queue plays an album in
+/// order and the albums themselves come in a predictable one.
+fn collect_audio(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    if depth > MAX_DEPTH {
+        log::warn!("not descending past {MAX_DEPTH} levels at {}", dir.display());
+        return;
+    }
+    let Ok(read) = std::fs::read_dir(dir) else {
+        // One unreadable folder in the middle of a tree should cost its own
+        // tracks, not the whole queue.
+        return;
+    };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for item in read.flatten() {
+        let path = item.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if item.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            dirs.push((name.to_lowercase(), path));
+        } else if rustamp_audio::is_supported_extension(&path) {
+            files.push((name.to_lowercase(), path));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    out.extend(files.into_iter().map(|(_, p)| p));
+    for (_, sub) in dirs {
+        collect_audio(&sub, depth + 1, out);
+    }
+}
+
 pub struct Browser {
     /// The highest directory the browser will go. Keeps a stray ".." from
     /// walking out of Music and into the rest of the filesystem, most of
@@ -244,6 +299,60 @@ mod tests {
         std::fs::write(root.join(".hidden.mp3"), b"dot file").unwrap();
         std::fs::write(root.join("Zebra Album").join("deep.ogg"), b"x").unwrap();
         root
+    }
+
+    #[test]
+    fn playing_a_folder_reaches_every_track_below_it() {
+        let root = fixture("recursive");
+        // Two levels down, which is where an Artist/Album/Disc layout puts
+        // the actual files.
+        let deep = root.join("alpha album").join("Disc 2");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("02 second.mp3"), b"x").unwrap();
+        std::fs::write(deep.join("01 first.mp3"), b"x").unwrap();
+
+        let found = audio_paths_under(&root);
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                // This folder's own tracks first, then the subfolders in
+                // order, each with its tracks in order.
+                "A-track.FLAC",
+                "b-track.mp3",
+                "01 first.mp3",
+                "02 second.mp3",
+                "deep.ogg",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_recursive_walk_skips_what_the_listing_skips() {
+        let root = fixture("recursive-filters");
+        let found = audio_paths_under(&root);
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n == "notes.txt"), "{names:?}");
+        assert!(!names.iter().any(|n| n == ".hidden.mp3"), "{names:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_with_no_music_under_it_queues_nothing() {
+        let root = std::env::temp_dir()
+            .join(format!("rustamp-browser-{}-empty", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("artwork")).unwrap();
+        std::fs::write(root.join("artwork").join("cover.jpg"), b"x").unwrap();
+        assert!(audio_paths_under(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

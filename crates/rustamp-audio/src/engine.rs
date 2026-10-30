@@ -135,6 +135,7 @@ enum Command {
     Seek(f64),
     SetEq(EqSettings),
     SetDevice(Option<String>),
+    ReopenOutput,
     SetDecodeOptions(Box<DecodeOptions>),
     SetNext(Option<PathBuf>),
     SetCrossfade(Duration),
@@ -269,6 +270,19 @@ impl Engine {
 
     pub fn set_equalizer(&self, settings: EqSettings) {
         self.send(Command::SetEq(settings));
+    }
+
+    /// Throw away the output stream and open a new one on whatever device is
+    /// current, keeping the position and whether it was playing.
+    ///
+    /// Needed when the route changes underneath a running stream - unplugging
+    /// from a car, say. The stream stays bound to the device it was opened
+    /// on, so it keeps consuming samples into a device that is no longer
+    /// there and the music plays on in silence. `set_device` cannot be used
+    /// for this: it does nothing when the id has not changed, and the id
+    /// here is still "the default".
+    pub fn reopen_output(&self) {
+        self.send(Command::ReopenOutput);
     }
 
     /// Switch output device by name, or `None` for the system default.
@@ -512,19 +526,9 @@ impl Worker {
                     return;
                 }
                 self.device_id = id;
-                // Rebuild against the new device, keeping position and state.
-                let was_playing = self.state() == PlaybackState::Playing;
-                let position = self.shared.position_ms.load(Ordering::Relaxed) as f64 / 1000.0;
-                self.output = None;
-                if let Some(info) = self.pipeline.current_info() {
-                    if self.open_output(info.sample_rate, info.channels).is_ok() {
-                        self.seek(position);
-                        if was_playing {
-                            self.play();
-                        }
-                    }
-                }
+                self.rebuild_output();
             }
+            Command::ReopenOutput => self.rebuild_output(),
             Command::Shutdown => {}
         }
     }
@@ -755,6 +759,24 @@ impl Worker {
             rate,
         );
         self.shared.position_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// Throw the output stream away and open a fresh one, keeping the
+    /// position and whether it was playing.
+    fn rebuild_output(&mut self) {
+        let was_playing = self.state() == PlaybackState::Playing;
+        let position = self.shared.position_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+        self.output = None;
+        let Some(info) = self.pipeline.current_info() else {
+            // Nothing loaded: the next load opens a stream anyway.
+            return;
+        };
+        if self.open_output(info.sample_rate, info.channels).is_ok() {
+            self.seek(position);
+            if was_playing {
+                self.play();
+            }
+        }
     }
 
     /// Open (or reopen) the cpal stream, preferring the given rate.

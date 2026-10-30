@@ -89,6 +89,16 @@ pub const TITLE_BAR: Sprite = s(Sheet::Titlebar, 27, 15, 275, 14);
 pub const TITLE_BAR_ACTIVE: Sprite = s(Sheet::Titlebar, 27, 0, 275, 14);
 pub const TITLE_BAR_EASTER: Sprite = s(Sheet::Titlebar, 27, 72, 275, 14);
 pub const TITLE_BAR_EASTER_ACTIVE: Sprite = s(Sheet::Titlebar, 27, 57, 275, 14);
+/// Nineteen columns of plain title-bar grip, wide enough to cover the main
+/// window's minimise and windowshade buttons together.
+///
+/// Winamp draws those buttons into the title bar artwork as well as supplying
+/// them as sprites, so hiding one means painting over it - and the main bar
+/// has no blank stretch to copy from. The equalizer's bar carries the same
+/// grip at the same height but has no minimise button, so it does.
+pub const TITLE_BAR_GRIP: Sprite = s(Sheet::Eqmain, 225, 149 + 3, 19, 9);
+pub const TITLE_BAR_GRIP_ACTIVE: Sprite = s(Sheet::Eqmain, 225, 134 + 3, 19, 9);
+
 pub const BTN_OPTIONS: Sprite = s(Sheet::Titlebar, 0, 0, 9, 9);
 pub const BTN_OPTIONS_DOWN: Sprite = s(Sheet::Titlebar, 0, 9, 9, 9);
 pub const BTN_MINIMIZE: Sprite = s(Sheet::Titlebar, 9, 0, 9, 9);

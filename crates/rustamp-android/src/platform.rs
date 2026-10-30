@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{
+    GlobalRef, JByteArray, JClass, JIntArray, JObject, JObjectArray, JString, JValue,
+};
 use jni::sys::jint;
 use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
@@ -314,6 +316,48 @@ fn adopt_android_context(env: &mut JNIEnv, context: &JObject) {
     log::info!("installed an android context for the service");
 }
 
+/// What the cutout and the system bars are using, straight from the activity.
+///
+/// winit does not forward Android's inset changes, so this is asked for when
+/// the surface appears or resizes rather than arriving as an event.
+pub fn safe_insets(app: &AndroidApp) -> crate::Insets {
+    let found = with_env(app, |env, activity| {
+        let array = env
+            .call_method(activity, "safeInsets", "()[I", &[])?
+            .l()?;
+        let array = JIntArray::from(array);
+        let mut out = [0i32; 2];
+        env.get_int_array_region(&array, 0, &mut out)?;
+        Ok(out)
+    });
+    match found {
+        Some([top, bottom]) => crate::Insets {
+            top: top.max(0) as u32,
+            bottom: bottom.max(0) as u32,
+        },
+        None => crate::Insets::NONE,
+    }
+}
+
+/// Set when the activity is going away, so the event loop can finish.
+static ACTIVITY_DESTROYING: AtomicBool = AtomicBool::new(false);
+
+/// `PlayerActivity.nativeActivityDestroying` - called before
+/// `super.onDestroy`, which blocks until `android_main` returns.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerActivity_nativeActivityDestroying(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    log::info!("the activity is going away; asking the event loop to finish");
+    ACTIVITY_DESTROYING.store(true, Ordering::SeqCst);
+}
+
+/// Whether the activity has been destroyed and the loop should stop.
+pub fn activity_destroying() -> bool {
+    ACTIVITY_DESTROYING.load(Ordering::SeqCst)
+}
+
 /// `PlayerActivity.nativeActivityStarting` - called before `super.onCreate`,
 /// which is what sets the activity's glue going.
 ///
@@ -530,6 +574,24 @@ pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeAudioFocus(
     FOCUS.lock().unwrap_or_else(|e| e.into_inner()).push(change);
 }
 
+/// Set when the set of audio output devices changed, so the stream can be
+/// rebuilt on whatever is current.
+static OUTPUT_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// `PlayerService.nativeOutputChanged`.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeOutputChanged(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    OUTPUT_CHANGED.store(true, Ordering::SeqCst);
+}
+
+/// Whether the output route has changed since this was last asked.
+pub fn take_output_changed() -> bool {
+    OUTPUT_CHANGED.swap(false, Ordering::SeqCst)
+}
+
 pub fn take_focus_changes() -> Vec<Focus> {
     let mut queue = FOCUS.lock().unwrap_or_else(|e| e.into_inner());
     std::mem::take(&mut *queue)
@@ -646,7 +708,22 @@ fn browse_entries(
         log::warn!("browse: {err}");
     }
 
-    let lines: Vec<String> = browser
+    let mut lines = Vec::new();
+
+    // An explicit row rather than marking the folder itself playable: a head
+    // unit given an item that is both browsable and playable decides for
+    // itself which one a tap means, and an old one may well decide to play
+    // when you wanted to look inside. A row that says what it does cannot be
+    // misread, and at the root it is "shuffle everything".
+    //
+    // The media id is the folder; the pump plays a directory as a queue.
+    let cwd = browser.cwd().to_string_lossy();
+    if !cwd.contains('|') {
+        lines.push(format!("P|{cwd}|Play all"));
+    }
+
+    lines.extend(
+        browser
         .entries()
         .iter()
         // The car draws its own "up", so a ".." row would be a second one.
@@ -674,8 +751,8 @@ fn browse_entries(
                     .unwrap_or_else(|| e.label.clone())
             };
             Some(format!("{}|{}|{}", if browsable { "B" } else { "P" }, path, title))
-        })
-        .collect();
+        }),
+    );
 
     string_array(env, &lines)
 }

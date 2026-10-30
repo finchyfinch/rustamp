@@ -59,6 +59,22 @@ pub struct Stack {
 /// each, plus a playlist at its 232-row default minimum.
 pub const MIN_STACK_H: u32 = WINDOW_H * 2 + PLAYLIST_H;
 
+/// Edges of the surface something else is already using: the camera cutout at
+/// the top, the navigation bar at the bottom.
+///
+/// Only the two that matter here. The player is locked to portrait, where the
+/// sides are clear, and a skin drawn under a cutout is not a layout problem
+/// to solve so much as a row of pixels nobody can see.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Insets {
+    pub top: u32,
+    pub bottom: u32,
+}
+
+impl Insets {
+    pub const NONE: Insets = Insets { top: 0, bottom: 0 };
+}
+
 /// Choose a zoom and a playlist height for a surface of this size.
 ///
 /// The zoom is always a whole number — a fractional scale would smear the
@@ -71,14 +87,20 @@ pub const MIN_STACK_H: u32 = WINDOW_H * 2 + PLAYLIST_H;
 /// Whatever vertical space is left once main and equalizer have taken their
 /// 116 rows each goes to the playlist, rounded down onto Winamp's 29-pixel
 /// resize step so its frame sprites still tile exactly.
-pub fn stack_for(surface_w: u32, surface_h: u32) -> Stack {
+pub fn stack_for(surface_w: u32, surface_h: u32, insets: Insets) -> Stack {
+    // Everything is measured against what is actually ours to draw in. The
+    // surface runs edge to edge under the cutout and the navigation bar, and
+    // a stack centred in *that* put its title bar behind the camera and its
+    // playlist buttons behind the gesture handle.
+    let usable_h = surface_h.saturating_sub(insets.top + insets.bottom);
+
     let by_width = surface_w / WINDOW_W;
-    let by_height = surface_h / MIN_STACK_H;
+    let by_height = usable_h / MIN_STACK_H;
     let scale = by_width.min(by_height).clamp(1, 8);
 
     // Rows of skin available at this zoom, and what is left for the playlist
     // once the two fixed-height windows have taken theirs.
-    let rows = surface_h / scale;
+    let rows = usable_h / scale;
     let spare = rows.saturating_sub(WINDOW_H * 2);
 
     // Round *down* onto the 29-pixel step. `PlaylistLayout::snap` rounds to
@@ -92,7 +114,7 @@ pub fn stack_for(surface_w: u32, surface_h: u32) -> Stack {
     let logical = (WINDOW_W, WINDOW_H * 2 + playlist.height);
     let origin = (
         (surface_w as i32 - (logical.0 * scale) as i32) / 2,
-        (surface_h as i32 - (logical.1 * scale) as i32) / 2,
+        insets.top as i32 + (usable_h as i32 - (logical.1 * scale) as i32) / 2,
     );
 
     Stack { scale, playlist, logical, origin }
@@ -230,6 +252,9 @@ pub fn compose(skin: &Skin, stack: Stack, now: &Snapshot) -> Canvas {
         // lit permanently rather than toggling anything.
         eq_open: true,
         playlist_open: true,
+        // Minimise and windowshade are desktop ideas. On a phone there is
+        // nothing to minimise to, and the three windows are one fixed stack.
+        window_buttons: false,
         vis: now.vis.clone(),
         ..Default::default()
     };
@@ -361,7 +386,7 @@ mod tests {
     fn a_1080p_phone_gets_a_3x_stack_that_fits() {
         // 1080x2340 is the common portrait phone. 275*4 would be 1100, wider
         // than the screen, so width has to pick 3.
-        let s = stack_for(1080, 2200);
+        let s = stack_for(1080, 2200, Insets::NONE);
         assert_eq!(s.scale, 3, "275*3=825 fits in 1080, 275*4=1100 does not");
         assert_eq!(s.logical.0, WINDOW_W);
         assert!(
@@ -375,13 +400,13 @@ mod tests {
 
     #[test]
     fn a_1440p_phone_gets_a_5x_stack() {
-        let s = stack_for(1440, 3000);
+        let s = stack_for(1440, 3000, Insets::NONE);
         assert_eq!(s.scale, 5, "275*5=1375 fits in 1440");
     }
 
     #[test]
     fn the_playlist_takes_the_spare_height_on_the_resize_grid() {
-        let s = stack_for(1080, 2200);
+        let s = stack_for(1080, 2200, Insets::NONE);
         assert!(
             s.playlist.height > PLAYLIST_H,
             "a tall phone should grow the playlist past its {PLAYLIST_H} default, got {}",
@@ -397,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_narrow_surface_still_gets_a_usable_scale() {
-        let s = stack_for(200, 400);
+        let s = stack_for(200, 400, Insets::NONE);
         assert_eq!(s.scale, 1, "never below 1x");
     }
 
@@ -406,7 +431,7 @@ mod tests {
         // The AVD this spike was first checked on. Rounding the playlist to
         // the *nearest* 29-row step put 2436 rows on a 2400-row screen here,
         // so the playlist's bottom frame fell off the surface.
-        let s = stack_for(1080, 2400);
+        let s = stack_for(1080, 2400, Insets::NONE);
         assert_eq!(s.scale, 3);
         assert!(
             s.logical.1 * s.scale <= 2400,
@@ -419,13 +444,73 @@ mod tests {
     }
 
     #[test]
+    fn insets_keep_the_stack_clear_of_the_cutout_and_the_navigation_bar() {
+        // A Galaxy-sized surface with a camera cutout above and gesture
+        // navigation below.
+        let insets = Insets { top: 120, bottom: 95 };
+        let s = stack_for(1440, 3120, insets);
+        assert!(
+            s.origin.1 >= insets.top as i32,
+            "title bar is under the cutout: origin {:?}",
+            s.origin
+        );
+        let bottom = s.origin.1 + (s.logical.1 * s.scale) as i32;
+        assert!(
+            bottom <= (3120 - insets.bottom) as i32,
+            "playlist buttons are under the navigation bar: ends at {bottom}"
+        );
+    }
+
+    #[test]
+    fn the_stack_stays_inside_the_safe_area_whatever_the_insets() {
+        // The inset pairs a phone actually reports, against every surface
+        // that can still hold the minimum stack once they are taken out.
+        for (top, bottom) in [(0u32, 0u32), (40, 48), (120, 95), (180, 130), (250, 200)] {
+            for h in (480u32..=3200).step_by(11) {
+                let s = stack_for(1440, h, Insets { top, bottom });
+                let usable = h.saturating_sub(top + bottom);
+                if usable < MIN_STACK_H {
+                    // Nothing fits; clipping is the only honest answer.
+                    continue;
+                }
+                let used = (s.logical.1 * s.scale) as i32;
+                assert!(
+                    s.origin.1 >= top as i32,
+                    "1440x{h} insets {top}/{bottom}: starts at {} above the safe area",
+                    s.origin.1
+                );
+                assert!(
+                    s.origin.1 + used <= (h - bottom) as i32,
+                    "1440x{h} insets {top}/{bottom}: ends at {} past the safe area",
+                    s.origin.1 + used
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_taller_inset_can_cost_a_whole_zoom_step() {
+        // Worth stating plainly: the insets are taken off before the zoom is
+        // chosen, so a tall cutout can drop the skin a whole step rather than
+        // quietly pushing it off the screen.
+        let roomy = stack_for(1440, 1000, Insets::NONE);
+        let tight = stack_for(1440, 1000, Insets { top: 300, bottom: 300 });
+        assert!(
+            tight.scale <= roomy.scale,
+            "insets should never buy a bigger zoom: {} vs {}",
+            tight.scale,
+            roomy.scale
+        );
+    }
+
+    #[test]
     fn the_stack_fits_every_surface_that_can_hold_it() {
         // Portrait and landscape, across every plausible phone and tablet
         // surface. The only size allowed to overflow is one too small for the
         // 464-row minimum stack even at 1x, where nothing would fit.
         for w in [480u32, 720, 1080, 1170, 1200, 1440, 1600, 2400, 2560] {
             for h in (480u32..=3200).step_by(7) {
-                let s = stack_for(w, h);
+                let s = stack_for(w, h, Insets::NONE);
                 let used = s.logical.1 * s.scale;
                 if h >= MIN_STACK_H {
                     assert!(
@@ -461,7 +546,7 @@ mod tests {
     fn landscape_does_not_pick_a_zoom_the_height_cannot_hold() {
         // Width alone would choose 8x here (2400/275), leaving 135 rows for a
         // 464-row stack.
-        let s = stack_for(2400, 1080);
+        let s = stack_for(2400, 1080, Insets::NONE);
         assert!(s.scale < 8, "height must cap the zoom, got {}x", s.scale);
         assert!(s.logical.1 * s.scale <= 1080);
         assert!(s.origin.1 >= 0);
@@ -471,7 +556,7 @@ mod tests {
     fn the_builtin_skin_loads_and_composes() {
         let skin = Skin::from_archive(BUILTIN_SKIN, "base-2.91".into())
             .expect("the compiled-in skin must load");
-        let stack = stack_for(1080, 2200);
+        let stack = stack_for(1080, 2200, Insets::NONE);
         let canvas = compose(&skin, stack, &demo_snapshot());
         assert_eq!((canvas.width, canvas.height), stack.logical);
         assert!(
@@ -482,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_touch_in_the_browser_list_resolves_to_a_row() {
-        let stack = stack_for(1080, 2400);
+        let stack = stack_for(1080, 2400, Insets::NONE);
         let list = stack.playlist.list();
         // Third visible row, in the playlist's own coordinates.
         let py = list.y + (rustamp_ui::layout::PLAYLIST_ROW_H as i32 * 2) + 2;
@@ -497,7 +582,7 @@ mod tests {
 
     #[test]
     fn logical_point_maps_the_surface_back_to_skin_pixels() {
-        let stack = stack_for(1080, 2400);
+        let stack = stack_for(1080, 2400, Insets::NONE);
         let (ox, oy) = (stack.origin.0 as f64, stack.origin.1 as f64);
 
         assert_eq!(logical_point(stack, ox, oy), (0, 0), "the stack's own corner");
@@ -519,7 +604,7 @@ mod tests {
 
     #[test]
     fn a_touch_on_the_playlist_frame_is_not_a_row() {
-        let stack = stack_for(1080, 2400);
+        let stack = stack_for(1080, 2400, Insets::NONE);
         // The playlist title bar, well above the list area.
         let ly = (WINDOW_H * 2) as i32 + 5;
         let tx = (stack.origin.0 + 40 * stack.scale as i32) as f64;
@@ -532,7 +617,7 @@ mod tests {
 
     #[test]
     fn a_touch_on_the_play_button_hits_play() {
-        let stack = stack_for(1080, 2200);
+        let stack = stack_for(1080, 2200, Insets::NONE);
         // Centre of the main window's play button, in skin pixels, mapped out
         // to where a finger would land on the surface.
         let r = rustamp_ui::layout::main::BTN_PLAY;
@@ -566,11 +651,12 @@ mod android {
     use rustamp_ui::layout::{self, PLAYLIST_ROW_H};
     use rustamp_ui::view::{PlaylistRow, Transport, Widget};
 
-    use super::browser::Activate;
+    use super::browser::{self, Activate};
     use super::platform::{self, Permission};
     use super::player;
     use super::{
-        compose, logical_point, stack_for, target_at, tone, Snapshot, Stack, Target, BUILTIN_SKIN,
+        compose, logical_point, stack_for, target_at, tone, Insets, Snapshot, Stack, Target,
+        BUILTIN_SKIN,
     };
 
     /// Redraw pace while playing. The desktop build uses the same 33ms.
@@ -579,6 +665,10 @@ mod android {
     /// `NativeActivity` gives us no callback, so this is a poll - but at 30fps
     /// it would attach to the JVM thirty times a second for nothing.
     const PERMISSION_POLL: Duration = Duration::from_millis(400);
+    /// How long a finger has to stay down for a press to mean "play all of
+    /// this", rather than "open it". Android's own threshold.
+    const LONG_PRESS: Duration = Duration::from_millis(500);
+
     /// How much one press of a volume key moves the slider.
     const VOLUME_STEP: f32 = 1.0 / 15.0;
 
@@ -618,8 +708,10 @@ mod android {
         /// there is no callback to say whether it has been answered yet.
         asked_at: Option<Instant>,
         next_perm_check: Instant,
-        /// Touch tracking, to tell a tap from a scroll.
+        /// Touch tracking, to tell a tap from a scroll - and a press from a
+        /// hold, which is how a whole folder gets played.
         touch_start: Option<(f64, f64)>,
+        touch_down_at: Instant,
         touch_last_y: f64,
         dragged: bool,
         /// The slider the finger is holding, if any.
@@ -630,6 +722,10 @@ mod android {
         window: Option<Arc<Window>>,
         surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
         stack: Option<Stack>,
+        /// What the cutout and system bars are using. Asked for when the
+        /// surface appears or resizes, because winit forwards no inset
+        /// events, and cached because the stack is recomputed every frame.
+        insets: Insets,
     }
 
     impl Spike {
@@ -912,6 +1008,7 @@ mod android {
             match touch.phase {
                 TouchPhase::Started => {
                     self.touch_start = Some((touch.location.x, touch.location.y));
+                    self.touch_down_at = Instant::now();
                     self.touch_last_y = touch.location.y;
                     self.dragged = false;
                     self.begin_drag(stack, touch.location.x, touch.location.y);
@@ -956,7 +1053,12 @@ mod android {
                     let Some((sx, sy)) = start else { return };
                     // A drag that scrolled the list must not also open
                     // whatever happened to be under the finger.
-                    if !self.dragged {
+                    if self.dragged {
+                        return;
+                    }
+                    if self.touch_down_at.elapsed() >= LONG_PRESS {
+                        self.on_long_press(stack, sx, sy);
+                    } else {
                         self.on_tap(stack, sx, sy);
                     }
                 }
@@ -964,6 +1066,39 @@ mod android {
                     self.touch_start = None;
                     self.drag = None;
                 }
+            }
+        }
+
+        /// A held press on a folder plays everything under it.
+        ///
+        /// Driving is the case this exists for: one deliberate press on an
+        /// artist, and the whole discography is queued, shuffled if shuffle
+        /// is on. A held press anywhere else is treated as an ordinary tap,
+        /// so holding a button still does what pressing it does.
+        fn on_long_press(&mut self, stack: Stack, x: f64, y: f64) {
+            let scroll = player::with_player(|p| p.browser.as_ref().map_or(0, |b| b.scroll));
+            let Target::Row(i) = target_at(stack, x, y, scroll) else {
+                self.on_tap(stack, x, y);
+                return;
+            };
+            let dir = player::with_player(|p| {
+                p.browser.as_ref().and_then(|b| {
+                    b.entries()
+                        .get(i)
+                        .filter(|e| e.kind == browser::Kind::Dir)
+                        .map(|e| e.path.clone())
+                })
+            });
+            match dir {
+                Some(dir) => {
+                    log::info!("long press -> play everything under {}", dir.display());
+                    player::with_player(|p| p.play_folder(&dir));
+                    self.tick();
+                    self.redraw();
+                }
+                // Held on a track or the ".." row: nothing special to do, so
+                // behave like the tap it also is.
+                None => self.on_tap(stack, x, y),
             }
         }
 
@@ -975,7 +1110,9 @@ mod android {
                 Target::Main(Widget::Play) => player::with_player(|p| p.start_or_resume()),
                 Target::Main(Widget::Pause) => player::with_player(|p| p.toggle_pause()),
                 Target::Main(Widget::Stop) => player::with_player(|p| p.stop()),
-                Target::Main(Widget::Next) => player::with_player(|p| p.skip(1)),
+                // Next goes through `advance`, so shuffle means the button
+                // picks at random too - not just the end of a track.
+                Target::Main(Widget::Next) => player::with_player(|p| p.advance()),
                 Target::Main(Widget::Previous) => player::with_player(|p| p.skip(-1)),
                 Target::Main(Widget::Shuffle) => {
                     let on = player::with_player(|p| {
@@ -1010,6 +1147,10 @@ mod android {
                         // can touch the rest of the player.
                         match p.browser.as_mut().map(|b| b.activate(i)) {
                             Some(Activate::Play(path)) => {
+                                // Choosing one track means Next and Previous
+                                // follow this folder again, not whatever
+                                // folder was queued earlier.
+                                p.clear_queue();
                                 p.play_file(path);
                                 true
                             }
@@ -1034,6 +1175,19 @@ mod android {
     }
 
     impl Spike {
+        /// Ask Java what the cutout and system bars are using.
+        ///
+        /// Dropping the stack forces the next frame to recompute and log it,
+        /// so a change in the insets is visible rather than silent.
+        fn refresh_insets(&mut self) {
+            let insets = platform::safe_insets(&self.app);
+            if insets != self.insets {
+                log::info!("safe insets {:?} -> {:?}", self.insets, insets);
+                self.insets = insets;
+                self.stack = None;
+            }
+        }
+
         fn redraw(&mut self) {
             let (Some(window), Some(surface)) = (self.window.clone(), self.surface.as_mut())
             else {
@@ -1049,7 +1203,7 @@ mod android {
                 return;
             }
 
-            let stack = stack_for(size.width, size.height);
+            let stack = stack_for(size.width, size.height, self.insets);
             if self.stack != Some(stack) {
                 log::info!(
                     "surface {}x{} -> {}x skin, stack {}x{} logical, playlist {}x{}, origin {:?}",
@@ -1120,6 +1274,7 @@ mod android {
                     log::info!("surface created, {:?}", window.inner_size());
                     self.surface = Some(surface);
                     self.window = Some(window);
+                    self.refresh_insets();
 
                     // Started here, not in `android_main`: a foreground
                     // service wants an app that is actually on screen.
@@ -1163,7 +1318,13 @@ mod android {
         fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
             match event {
                 WindowEvent::CloseRequested => el.exit(),
-                WindowEvent::Resized(_) | WindowEvent::RedrawRequested => self.redraw(),
+                WindowEvent::Resized(_) => {
+                    // A resize is the one moment the bars can have changed
+                    // without the surface going away.
+                    self.refresh_insets();
+                    self.redraw();
+                }
+                WindowEvent::RedrawRequested => self.redraw(),
                 WindowEvent::Touch(touch) => self.on_touch(touch),
                 // The volume rocker drives RustAmp's own slider rather than
                 // the system stream. This only applies while the player is in
@@ -1203,6 +1364,12 @@ mod android {
         /// A real build should idle this down when stopped and in the
         /// background; at 30fps forever it would be a battery problem.
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            // winit never forwards Android's Destroy, so the Java side tells
+            // us instead - and it is waiting on this loop to finish.
+            if platform::activity_destroying() {
+                event_loop.exit();
+                return;
+            }
             self.tick();
             self.redraw();
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + FRAME));
@@ -1295,6 +1462,7 @@ mod android {
             // Check straight away rather than after the first poll interval.
             next_perm_check: Instant::now(),
             touch_start: None,
+            touch_down_at: Instant::now(),
             touch_last_y: 0.0,
             dragged: false,
             drag: None,
@@ -1302,10 +1470,26 @@ mod android {
             window: None,
             surface: None,
             stack: None,
+            insets: Insets::NONE,
         };
         if let Err(e) = event_loop.run_app(&mut spike) {
             log::error!("event loop stopped: {e}");
         }
+
+        // The process has to go with the window.
+        //
+        // winit allows one EventLoop per process and will not build a second
+        // one - `EVENT_LOOP_CREATED` is a process-wide flag it only clears on
+        // the web - so a surviving process could never show the player again.
+        // Leaving the foreground service holding an empty process up is what
+        // turned a swipe-away into an app that would not start at all.
+        //
+        // `exiting` has already stopped playback and the service, so all
+        // that is left is to go. Background playback still works the way it
+        // matters: HOME and the car leave the activity alive, and only
+        // actually closing the app stops the music.
+        log::info!("the window is gone; ending the process");
+        std::process::exit(0);
     }
 }
 
@@ -1316,3 +1500,4 @@ mod android {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android::main(app);
 }
+

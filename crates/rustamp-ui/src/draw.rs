@@ -69,7 +69,7 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
         0,
         0,
     );
-    title_buttons(canvas, skin, view.pressed);
+    title_buttons(canvas, skin, view);
     clutter_bar(canvas, skin, view);
 
     // Playback state indicator.
@@ -228,14 +228,35 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     visualizer(canvas, skin, &view.vis, layout::main::VISUALIZER);
 }
 
-fn title_buttons(canvas: &mut Canvas, skin: &Skin, pressed: Option<Widget>) {
+fn title_buttons(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     use layout::main as L;
+    let pressed = view.pressed;
+
+    if !view.window_buttons {
+        // Painted out, not merely skipped: the bar artwork draws these two as
+        // well, so leaving the blits off would still show them. One strip
+        // covers both buttons and the column between them.
+        canvas.blit(
+            skin,
+            if view.active {
+                spr::TITLE_BAR_GRIP_ACTIVE
+            } else {
+                spr::TITLE_BAR_GRIP
+            },
+            L::BTN_MINIMIZE.x,
+            L::BTN_MINIMIZE.y,
+        );
+    }
+
     for (widget, up, down, rect) in [
         (Widget::Options, spr::BTN_OPTIONS, spr::BTN_OPTIONS_DOWN, L::BTN_OPTIONS),
         (Widget::Minimize, spr::BTN_MINIMIZE, spr::BTN_MINIMIZE_DOWN, L::BTN_MINIMIZE),
         (Widget::Shade, spr::BTN_SHADE, spr::BTN_SHADE_DOWN, L::BTN_SHADE),
         (Widget::Close, spr::BTN_CLOSE, spr::BTN_CLOSE_DOWN, L::BTN_CLOSE),
     ] {
+        if !view.window_buttons && matches!(widget, Widget::Minimize | Widget::Shade) {
+            continue;
+        }
         canvas.blit(skin, press(pressed, widget, up, down), rect.x, rect.y);
     }
 }

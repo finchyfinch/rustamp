@@ -220,6 +220,13 @@ pub struct MainView {
     /// Options the clutterbar shows as lit: A and D.
     pub always_on_top: bool,
     pub double_size: bool,
+    /// Whether to draw the minimise and windowshade buttons.
+    ///
+    /// They are what a desktop window needs and a phone has no use for: there
+    /// is nothing to minimise to and nothing to roll the window up against.
+    /// Off, they are painted out of the title bar rather than merely left
+    /// unblitted, because the bar artwork draws them too.
+    pub window_buttons: bool,
 }
 
 impl Default for MainView {
@@ -246,6 +253,8 @@ impl Default for MainView {
             pressed: None,
             always_on_top: false,
             double_size: false,
+            // A desktop window by default; the phone build turns them off.
+            window_buttons: true,
         }
     }
 }
