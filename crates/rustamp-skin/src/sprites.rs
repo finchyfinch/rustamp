@@ -255,6 +255,17 @@ pub const PL_RIGHT_TILE: Sprite = s(Sheet::Pledit, 31, 42, 20, 29);
 pub const PL_BOTTOM_LEFT: Sprite = s(Sheet::Pledit, 0, 72, 125, 38);
 pub const PL_BOTTOM_RIGHT: Sprite = s(Sheet::Pledit, 126, 72, 150, 38);
 pub const PL_BOTTOM_TILE: Sprite = s(Sheet::Pledit, 179, 0, 25, 38);
+/// A plain slice of the playlist's bottom bar, the size of one of its
+/// buttons, for covering one that does not apply.
+///
+/// The bar's own artwork draws ADD, REM, SEL, MISC and LIST into it, so a
+/// button is hidden by painting over it. The source is the tile the bar
+/// repeats when the window is widened, which is plain by construction; the
+/// buttons sit eight rows down from the top of the bar.
+/// Two wider and two taller than the button's hit rect: the bar draws each
+/// button with a raised edge just outside it, which a patch the size of the
+/// rect leaves behind as a thin line.
+pub const PL_BOTTOM_BLANK: Sprite = s(Sheet::Pledit, 179, 7, 24, 20);
 pub const PL_VIS_BG: Sprite = s(Sheet::Pledit, 205, 0, 75, 38);
 pub const PL_SCROLL_HANDLE: Sprite = s(Sheet::Pledit, 52, 53, 8, 18);
 pub const PL_SCROLL_HANDLE_DOWN: Sprite = s(Sheet::Pledit, 61, 53, 8, 18);

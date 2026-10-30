@@ -369,7 +369,7 @@ pub struct PlaylistRow {
 }
 
 /// What the playlist window should draw.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PlaylistView {
     pub active: bool,
     pub shaded: bool,
@@ -382,6 +382,29 @@ pub struct PlaylistView {
     pub open_menu: Option<Widget>,
     pub pressed: Option<Widget>,
     pub vis: VisFrame,
+    /// Whether to draw Select, Misc and List.
+    ///
+    /// Their drop-ups are desktop things - invert selection, sort, save a
+    /// playlist - so the phone paints them out and keeps Add and Rem.
+    pub menu_buttons: bool,
+}
+
+impl Default for PlaylistView {
+    fn default() -> Self {
+        PlaylistView {
+            active: false,
+            shaded: false,
+            name: String::new(),
+            rows: Vec::new(),
+            scroll: 0,
+            total_time: String::new(),
+            open_menu: None,
+            pressed: None,
+            vis: VisFrame::default(),
+            // A desktop window by default; the phone build turns them off.
+            menu_buttons: true,
+        }
+    }
 }
 
 #[cfg(test)]

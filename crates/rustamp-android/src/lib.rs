@@ -267,6 +267,8 @@ pub fn compose(skin: &Skin, stack: Stack, now: &Snapshot) -> Canvas {
     };
     let pl_view = PlaylistView {
         active: true,
+        // Add and Rem do something here; Select, Misc and List do not.
+        menu_buttons: false,
         name: now.list_title.clone(),
         rows: now.rows.clone(),
         scroll: now.scroll,
@@ -566,6 +568,50 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_paints_out_the_playlist_buttons_it_cannot_use() {
+        use rustamp_ui::view::PlaylistView;
+
+        let skin = Skin::from_archive(BUILTIN_SKIN, "base-2.91".into()).unwrap();
+        let stack = stack_for(1080, 2400, Insets::NONE);
+        let layout = stack.playlist;
+
+        let render = |menu_buttons: bool| {
+            let view = PlaylistView {
+                active: true,
+                menu_buttons,
+                ..Default::default()
+            };
+            let mut canvas = rustamp_ui::canvas::Canvas::new(layout.width, layout.height);
+            rustamp_ui::draw::playlist_window(&mut canvas, &skin, layout, &view);
+            canvas
+        };
+        let shown = render(true);
+        let hidden = render(false);
+
+        let differs = |rect: rustamp_ui::canvas::Rect| {
+            (0..rect.h as i32).any(|dy| {
+                (0..rect.w as i32).any(|dx| {
+                    let (x, y) = ((rect.x + dx) as u32, (rect.y + dy) as u32);
+                    shown.pixel(x, y) != hidden.pixel(x, y)
+                })
+            })
+        };
+
+        // The three that do nothing on a phone are painted over...
+        for (name, rect) in [("select", layout.btn_select()), ("misc", layout.btn_misc())] {
+            assert!(differs(rect), "{name} should be painted out");
+        }
+        // ...and the ones that work are left exactly as they were.
+        for (name, rect) in [
+            ("add", layout.btn_add()),
+            ("remove", layout.btn_remove()),
+            ("list", layout.btn_list()),
+        ] {
+            assert!(!differs(rect), "{name} must still be visible");
+        }
+    }
+
+    #[test]
     fn a_touch_in_the_browser_list_resolves_to_a_row() {
         let stack = stack_for(1080, 2400, Insets::NONE);
         let list = stack.playlist.list();
@@ -749,6 +795,15 @@ mod android {
                 now.position = p.engine.position();
                 now.duration = p.engine.duration();
                 now.title = p.title.clone();
+                // A message outlives a few frames, then the title goes back
+                // to saying what is playing. Four seconds is long enough to
+                // read a count without covering the track for long.
+                const MESSAGE_FOR: Duration = Duration::from_secs(4);
+                match &p.message {
+                    Some((text, at)) if at.elapsed() < MESSAGE_FOR => now.title = text.clone(),
+                    Some(_) => p.message = None,
+                    None => {}
+                }
                 now.volume = p.volume;
                 now.balance = p.balance;
                 now.shuffle = p.shuffle;
@@ -1141,6 +1196,68 @@ mod android {
                     // it is not a control that silently ignores you.
                     self.now.eq_auto = !self.now.eq_auto;
                 }
+                // ADD takes the folder on screen, everything under it, and
+                // puts it on the end of the queue - the way several artists
+                // get lined up before setting off.
+                Target::Playlist(Widget::PlAdd) => {
+                    let dir = player::with_player(|p| {
+                        p.ensure_browser();
+                        p.browser.as_ref().map(|b| b.cwd().to_path_buf())
+                    });
+                    let Some(dir) = dir else { return };
+                    // Walking the whole Music folder is thousands of files
+                    // and took twenty-odd seconds here - far too long to do
+                    // on the thread that draws. The scan happens off to one
+                    // side and only the result comes back under the lock.
+                    player::with_player(|p| p.say("scanning..."));
+                    std::thread::spawn(move || {
+                        let tracks = browser::audio_paths_under(&dir);
+                        player::with_player(|p| {
+                            let added = p.extend_queue(tracks, &dir);
+                            let queued = p.queued();
+                            if added == 0 {
+                                p.say("already queued");
+                            } else {
+                                p.say(format!("added {added} - {queued} queued"));
+                            }
+                        });
+                    });
+                }
+                Target::Playlist(Widget::PlRemove) => {
+                    player::with_player(|p| {
+                        p.clear_queue();
+                        p.say("queue cleared");
+                    });
+                }
+                // The five small buttons in the playlist's own bottom bar,
+                // in Winamp's order.
+                Target::Playlist(Widget::PlMiniTransport(i)) => {
+                    player::with_player(|p| match i {
+                        0 => p.skip(-1),
+                        1 => p.start_or_resume(),
+                        2 => p.toggle_pause(),
+                        3 => p.stop(),
+                        _ => p.advance(),
+                    });
+                }
+                // List's drop-up is playlist files, which a phone has none
+                // of. It gets the one thing a long list actually needs.
+                Target::Playlist(Widget::PlList2) => {
+                    let found = player::with_player(|p| {
+                        let row = p.reveal_playing();
+                        if let (Some(row), Some(b)) = (row, p.browser.as_mut()) {
+                            b.scroll = row;
+                        }
+                        row.is_some()
+                    });
+                    player::with_player(|p| {
+                        p.say(if found {
+                            "showing what is playing"
+                        } else {
+                            "nothing is playing"
+                        })
+                    });
+                }
                 Target::Row(i) => {
                     let moved = player::with_player(|p| {
                         // The browser borrow has to end before `play_file`
@@ -1500,4 +1617,5 @@ mod android {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android::main(app);
 }
+
 

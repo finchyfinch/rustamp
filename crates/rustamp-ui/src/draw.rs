@@ -694,6 +694,29 @@ pub fn playlist_window(
     }
     canvas.blit(skin, spr::PL_BOTTOM_RIGHT, w - 150, h - 38);
 
+    if !view.menu_buttons {
+        // Select and Misc open drop-ups full of things a phone has no use for
+        // - invert selection, sort, file info - so they are painted out
+        // rather than left to be pressed for nothing.
+        //
+        // List is not: beside it the bar is the black time display on one
+        // side and the button's own face on the other, with no stretch of
+        // plain bar anywhere near to copy over it. It keeps its place and is
+        // given something to do instead.
+        // One stretch across both, rather than a patch per button: the
+        // raised edge the bar draws around each one reaches further out than
+        // its hit rect, and leaves a thin line behind otherwise. The gap
+        // between them is plain bar anyway, and the tile is the same in
+        // every column, so this joins up seamlessly.
+        let sel = layout.btn_select();
+        let misc = layout.btn_misc();
+        canvas.blit_tiled_h(
+            skin,
+            spr::PL_BOTTOM_BLANK,
+            Rect::new(sel.x - 4, sel.y - 1, (misc.x + misc.w as i32 + 4 - sel.x + 4) as u32, 20),
+        );
+    }
+
     // The frame art carries the unfocused buttons; these are the lit versions.
     if view.active {
         canvas.blit(skin, spr::PL_CLOSE_ACTIVE, layout.btn_close().x, 3);

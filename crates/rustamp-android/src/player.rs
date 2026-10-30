@@ -68,6 +68,11 @@ pub struct Player {
     /// stays what the user set, and this is applied on top of it.
     ducked: bool,
 
+    /// Something to show in the title bar, and when it was said. Here rather
+    /// than in the window so a background scan can report from its own
+    /// thread.
+    pub message: Option<(String, Instant)>,
+
     /// What Next, Previous and shuffle move through.
     ///
     /// Held apart from the browser so that playing an artist keeps playing
@@ -115,6 +120,7 @@ impl Player {
             ducked: false,
             queue: Vec::new(),
             queue_root: None,
+            message: None,
             last_pushed: None,
             next_state_push: Instant::now(),
             art_for: None,
@@ -155,17 +161,34 @@ impl Player {
             return;
         }
         self.paused_by_focus = false;
-        let at = self.paused_at.take();
-        let path = match self.playing.clone().or_else(|| self.tone.clone()) {
-            Some(path) => path,
-            // Nothing chosen and no sweep to fall back on, which is where a
-            // process the car started begins. Starting at the top of the
-            // folder is what a play button is expected to do.
-            None => {
-                self.skip(1);
+        // Nothing chosen yet. A queue beats the sweep - pressing play after
+        // queueing something up should play that, not the test tone that
+        // exists for a device with no music on it - and it goes through
+        // `play_file` so the track is recorded as playing. Loading it
+        // directly left `playing` empty, and then nothing could say what was
+        // on: not Next, not the row marker, not "show what's playing".
+        if self.playing.is_none() {
+            if let Some(first) = self.queue.first().cloned() {
+                self.play_file(first);
                 return;
             }
-        };
+            match self.tone.clone() {
+                Some(tone) => {
+                    self.engine.load(&tone, true);
+                    return;
+                }
+                // No sweep either, which is where a process the car started
+                // begins. The top of the folder is what a play button is
+                // expected to do.
+                None => {
+                    self.skip(1);
+                    return;
+                }
+            }
+        }
+
+        let at = self.paused_at.take();
+        let Some(path) = self.playing.clone() else { return };
         self.engine.load(&path, true);
         if let Some(at) = at {
             self.engine.seek(at.as_secs_f64());
@@ -277,6 +300,70 @@ impl Player {
             let first = self.queue[0].clone();
             self.play_file(first);
         }
+    }
+
+    /// Append everything under `dir` to the queue, without disturbing what is
+    /// playing.
+    ///
+    /// This is how several artists get stacked up before setting off, which
+    /// is the one thing the browser alone could not do.
+    ///
+    /// Returns how many tracks were added.
+    pub fn add_folder_to_queue(&mut self, dir: &Path) -> usize {
+        let tracks = browser::audio_paths_under(dir);
+        self.extend_queue(tracks, dir)
+    }
+
+    /// Put already-scanned tracks on the end of the queue.
+    ///
+    /// Kept apart from the walk because the walk is slow - the whole Music
+    /// folder is thousands of files - and must not happen while this lock is
+    /// held, or the window freezes for as long as it takes.
+    pub fn extend_queue(&mut self, mut tracks: Vec<PathBuf>, dir: &Path) -> usize {
+        // Adding the same folder twice should not play it twice.
+        tracks.retain(|t| !self.queue.contains(t));
+        let added = tracks.len();
+        if added == 0 {
+            log::info!("nothing new to add under {}", dir.display());
+            return 0;
+        }
+        // The track playing now belongs at the front, so Next carries on into
+        // what was just added rather than starting over.
+        if self.queue.is_empty() {
+            if let Some(playing) = self.playing.clone() {
+                if !tracks.contains(&playing) {
+                    self.queue.push(playing);
+                }
+            }
+        }
+        self.queue.extend(tracks);
+        self.queue_root = Some(dir.to_path_buf());
+        log::info!("added {added} tracks under {}; queue is {}", dir.display(), self.queue.len());
+        added
+    }
+
+    /// Put the browser on the folder of whatever is playing, and say which
+    /// row it is so the list can be scrolled to it.
+    ///
+    /// With several artists queued the list on screen is usually somewhere
+    /// else entirely, and 493 folders is a long way to scroll back.
+    pub fn reveal_playing(&mut self) -> Option<usize> {
+        let playing = self.playing.clone()?;
+        self.follow_in_browser(&playing);
+        let b = self.browser.as_ref()?;
+        b.entries().iter().position(|e| e.path == playing)
+    }
+
+    /// Say something in the title bar for a few seconds.
+    pub fn say(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        log::info!("{message}");
+        self.message = Some((message.to_uppercase(), Instant::now()));
+    }
+
+    /// How many tracks are queued, for the playlist window to show.
+    pub fn queued(&self) -> usize {
+        self.queue.len()
     }
 
     /// Go back to following the folder on screen.
