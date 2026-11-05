@@ -424,20 +424,28 @@ fn with_service<T>(
 ///
 /// Every call re-posts the notification, so the caller should do this when
 /// something actually changes rather than once a frame.
-pub fn update_state(playing: bool, title: &str, artist: &str, pos_ms: i64, dur_ms: i64) {
+pub fn update_state(
+    playing: bool,
+    title: &str,
+    artist: &str,
+    pos_ms: i64,
+    dur_ms: i64,
+    shuffle: bool,
+) {
     with_service(|env, class| {
         let title = env.new_string(title)?;
         let artist = env.new_string(artist)?;
         env.call_static_method(
             class,
             "updateState",
-            "(ZLjava/lang/String;Ljava/lang/String;JJ)V",
+            "(ZLjava/lang/String;Ljava/lang/String;JJZ)V",
             &[
                 JValue::Bool(u8::from(playing)),
                 JValue::Object(&title),
                 JValue::Object(&artist),
                 JValue::Long(pos_ms),
                 JValue::Long(dur_ms),
+                JValue::Bool(u8::from(shuffle)),
             ],
         )?;
         Ok(())
@@ -491,6 +499,11 @@ pub enum Action {
     Stop,
     Next,
     Prev,
+    /// The shuffle button on a head unit or lock screen. Carries the state
+    /// to move to rather than meaning "flip": the far side draws the button
+    /// from what it was last told, so a flip that crossed with a push would
+    /// leave the two disagreeing.
+    Shuffle(bool),
 }
 
 /// Actions arrive on whichever thread Java calls us from, so they are queued
@@ -522,6 +535,22 @@ pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeTransport(
     log::info!("transport from the system: {action:?}");
     // A panicking lock must not unwind into Java, so a poisoned mutex is
     // recovered rather than unwrapped.
+    ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).push(action);
+}
+
+/// `PlayerService.nativeSetShuffle` - the shuffle button the session offers
+/// the car as a custom action.
+///
+/// Separate from `nativeTransport` because it carries a state as well as a
+/// kind, and an argument is less to get wrong than a pair of action numbers.
+#[no_mangle]
+pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeSetShuffle(
+    _env: JNIEnv,
+    _class: JClass,
+    on: jni::sys::jboolean,
+) {
+    let action = Action::Shuffle(on != 0);
+    log::info!("{action:?} from the system");
     ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).push(action);
 }
 
@@ -633,31 +662,56 @@ pub fn music_root() -> Option<PathBuf> {
     MUSIC_ROOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Tracks the car has asked for, drained by the event loop.
-static PLAY_REQUESTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// What the car has asked for, drained by the playback pump.
+static PLAY_REQUESTS: Mutex<Vec<crate::browser::Chosen>> = Mutex::new(Vec::new());
 
-pub fn take_play_requests() -> Vec<PathBuf> {
+pub fn take_play_requests() -> Vec<crate::browser::Chosen> {
     let mut queue = PLAY_REQUESTS.lock().unwrap_or_else(|e| e.into_inner());
     std::mem::take(&mut *queue)
 }
 
-/// `PlayerService.nativePlayPath` - the car tapped a track.
+/// `PlayerService.nativePlayPath` - the car tapped a row.
+///
+/// The media id is whatever we put in the browse tree: a track, a folder, or
+/// one of the play-all commands, so it is read here rather than assumed to be
+/// a path.
 #[no_mangle]
 pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativePlayPath(
     mut env: JNIEnv,
     _class: JClass,
     path: JString,
 ) {
-    let Ok(path) = env.get_string(&path) else {
+    let Ok(id) = env.get_string(&path) else {
         log::error!("nativePlayPath got an unreadable string");
         return;
     };
-    let path: String = path.into();
-    log::info!("car asked to play {path}");
+    let id: String = id.into();
+    // The same cold-start case the browse tree has: the car can tap before
+    // anything in this process has resolved the Music folder.
+    let root = music_root().unwrap_or_else(|| resolve_music_root(&mut env));
+    let chosen = crate::browser::parse_media_id(&root, &id);
+    log::info!("car asked to play {id} -> {chosen:?}");
     PLAY_REQUESTS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(PathBuf::from(path));
+        .push(chosen);
+}
+
+/// Work out where Music is from a thread that is already attached to the JVM,
+/// and remember it.
+///
+/// Android Auto binds the service on its own, so the car can browse and play
+/// in a process where the player's window has never opened and nothing has
+/// resolved the Music folder. Asking `Environment` here is what makes the
+/// tree work from a cold start.
+fn resolve_music_root(env: &mut JNIEnv) -> PathBuf {
+    let root = public_music_dir(env).unwrap_or_else(|e| {
+        log::warn!("Environment would not give up the Music folder: {e}");
+        PathBuf::from(FALLBACK_MUSIC_DIR)
+    });
+    log::info!("resolved the Music folder without the window: {}", root.display());
+    set_music_root(&root);
+    root
 }
 
 /// `PlayerService.nativeBrowse` - the children of a media id.
@@ -687,74 +741,15 @@ fn browse_entries(
     let id: String = env.get_string(media_id)?.into();
     let root = match music_root() {
         Some(root) => root,
-        None => {
-            // Android Auto binds the service on its own, so the car can browse
-            // in a process where the player's window has never opened and
-            // nothing has resolved the Music folder. Asking `Environment`
-            // here is what makes the tree work from a cold start.
-            let root = public_music_dir(env).unwrap_or_else(|e| {
-                log::warn!("Environment would not give up the Music folder: {e}");
-                PathBuf::from(FALLBACK_MUSIC_DIR)
-            });
-            log::info!("browse resolved the Music folder itself: {}", root.display());
-            set_music_root(&root);
-            root
-        }
+        None => resolve_music_root(env),
     };
 
-    let dir = if id.is_empty() { root.clone() } else { PathBuf::from(&id) };
-    let browser = crate::browser::Browser::at(&root, dir);
-    if let Some(err) = &browser.error {
-        log::warn!("browse: {err}");
-    }
+    // The car browsing is the cue that someone is about to choose something,
+    // and "shuffle all music" cannot start until the library has been walked.
+    // Starting here means the walk is usually finished before it is wanted.
+    crate::scan::prefetch(root.clone());
 
-    let mut lines = Vec::new();
-
-    // An explicit row rather than marking the folder itself playable: a head
-    // unit given an item that is both browsable and playable decides for
-    // itself which one a tap means, and an old one may well decide to play
-    // when you wanted to look inside. A row that says what it does cannot be
-    // misread, and at the root it is "shuffle everything".
-    //
-    // The media id is the folder; the pump plays a directory as a queue.
-    let cwd = browser.cwd().to_string_lossy();
-    if !cwd.contains('|') {
-        lines.push(format!("P|{cwd}|Play all"));
-    }
-
-    lines.extend(
-        browser
-        .entries()
-        .iter()
-        // The car draws its own "up", so a ".." row would be a second one.
-        .filter(|e| e.kind != crate::browser::Kind::Parent)
-        .filter_map(|e| {
-            let path = e.path.to_string_lossy();
-            // The encoding is pipe-separated and the path has to survive it
-            // intact. A pipe is legal in an Android filename but vanishingly
-            // rare in a music folder, so such an entry is skipped rather than
-            // silently mis-split into the wrong path.
-            if path.contains('|') {
-                log::warn!("skipping {path}: a '|' would break the browse encoding");
-                return None;
-            }
-            let browsable = e.kind == crate::browser::Kind::Dir;
-            // The file stem reads better in a car than "01 Track.m4a", and
-            // costs nothing - a real title would mean opening every file to
-            // read its tags before the list could be shown.
-            let title = if browsable {
-                e.label.clone()
-            } else {
-                e.path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| e.label.clone())
-            };
-            Some(format!("{}|{}|{}", if browsable { "B" } else { "P" }, path, title))
-        }),
-    );
-
-    string_array(env, &lines)
+    string_array(env, &crate::browser::browse_lines(&root, &id))
 }
 
 fn string_array(env: &mut JNIEnv, items: &[String]) -> jni::errors::Result<jni::sys::jobjectArray> {

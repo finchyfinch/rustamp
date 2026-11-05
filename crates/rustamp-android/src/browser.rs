@@ -46,6 +46,162 @@ pub enum Activate {
     Nothing,
 }
 
+// ------------------------------------------------------- the car's media ids
+//
+// Android Auto names everything by a media id of our own choosing, and the
+// ids are mostly plain paths. A path is always absolute, so anything that is
+// not - anything with this prefix - is a command rather than a place.
+
+/// The browsable row that carries the library-wide commands.
+///
+/// It exists because Android Auto will not show a *playable* child of the
+/// root: it turns the root's children into tabs and drops the ones that are
+/// not browsable, so "shuffle my whole library" had nowhere to live and was
+/// unreachable from the car. One browsable row with the commands inside it
+/// survives that, and reads better anyway than a loose button among the
+/// artists.
+pub const ALL_MUSIC_ID: &str = "rustamp:all";
+
+/// "Play everything under this folder, in order."
+const PLAY_PREFIX: &str = "rustamp:play:";
+
+/// "Play everything under this folder, shuffled."
+const SHUFFLE_PREFIX: &str = "rustamp:shuffle:";
+
+/// What a media id from the car means.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Chosen {
+    /// The virtual folder of library-wide commands.
+    AllMusic,
+    /// A real folder: its children when browsing, everything under it when
+    /// playing.
+    Folder { dir: PathBuf, shuffle: bool },
+    /// One track.
+    Track(PathBuf),
+    /// An id that points outside the music root, or one we did not write.
+    /// The service is exported, so this is not a theoretical case.
+    Nothing,
+}
+
+/// Read a media id.
+///
+/// `root` is the boundary: the car supplies the id, so a path that leads out
+/// of Music is refused rather than followed.
+pub fn parse_media_id(root: &Path, id: &str) -> Chosen {
+    // The root of the tree, which the car asks for as an empty id.
+    if id.is_empty() {
+        return Chosen::Folder { dir: root.to_path_buf(), shuffle: false };
+    }
+    if id == ALL_MUSIC_ID {
+        return Chosen::AllMusic;
+    }
+    for (prefix, shuffle) in [(SHUFFLE_PREFIX, true), (PLAY_PREFIX, false)] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            let dir = PathBuf::from(rest);
+            return if dir.starts_with(root) {
+                Chosen::Folder { dir, shuffle }
+            } else {
+                log::warn!("refusing a play-all of {rest}: outside {}", root.display());
+                Chosen::Nothing
+            };
+        }
+    }
+    let path = PathBuf::from(id);
+    if !path.starts_with(root) {
+        log::warn!("refusing {id}: outside {}", root.display());
+        return Chosen::Nothing;
+    }
+    if path.is_dir() {
+        Chosen::Folder { dir: path, shuffle: false }
+    } else {
+        Chosen::Track(path)
+    }
+}
+
+/// The children of a media id, one line each, for the car.
+///
+/// The format is `"B|id|title"` for something to browse into and `"P|id|title"`
+/// for something to play - a flat encoding because it crosses JNI, where one
+/// string array is far less to get wrong than a parcelable.
+pub fn browse_lines(root: &Path, id: &str) -> Vec<String> {
+    match parse_media_id(root, id) {
+        Chosen::AllMusic => {
+            let root = root.to_string_lossy().into_owned();
+            if root.contains('|') {
+                log::warn!("the music root contains a '|'; no play-all rows");
+                return Vec::new();
+            }
+            vec![
+                // Shuffle first: it is the one most wanted from a car, and
+                // the first row is the easiest to hit while driving.
+                format!("P|{SHUFFLE_PREFIX}{root}|Shuffle all music"),
+                format!("P|{PLAY_PREFIX}{root}|Play all music"),
+            ]
+        }
+        Chosen::Folder { dir, .. } => folder_lines(root, &dir),
+        // A track has no children, and nothing should be asking for them.
+        Chosen::Track(_) | Chosen::Nothing => Vec::new(),
+    }
+}
+
+/// One folder's rows: what to do with the folder itself, then what is in it.
+fn folder_lines(root: &Path, dir: &Path) -> Vec<String> {
+    let browser = Browser::at(root, dir);
+    if let Some(err) = &browser.error {
+        log::warn!("browse: {err}");
+    }
+    let mut lines = Vec::new();
+
+    // Explicit rows rather than marking the folder itself playable: a head
+    // unit given an item that is both browsable and playable decides for
+    // itself what a tap means, and an old one may well decide to play when
+    // you wanted to look inside. A row that says what it does cannot be
+    // misread.
+    let cwd = browser.cwd().to_string_lossy().into_owned();
+    if browser.cwd() == root {
+        lines.push(format!("B|{ALL_MUSIC_ID}|All music"));
+    } else if cwd.contains('|') {
+        log::warn!("skipping the play-all rows for {cwd}: a '|' would break the encoding");
+    } else {
+        lines.push(format!("P|{PLAY_PREFIX}{cwd}|Play all"));
+        lines.push(format!("P|{SHUFFLE_PREFIX}{cwd}|Shuffle all"));
+    }
+
+    lines.extend(
+        browser
+            .entries()
+            .iter()
+            // The car draws its own "up", so a ".." row would be a second one.
+            .filter(|e| e.kind != Kind::Parent)
+            .filter_map(|e| {
+                let path = e.path.to_string_lossy();
+                // The encoding is pipe-separated and the path has to survive
+                // it intact. A pipe is legal in an Android filename but
+                // vanishingly rare in a music folder, so such an entry is
+                // skipped rather than silently mis-split into another path.
+                if path.contains('|') {
+                    log::warn!("skipping {path}: a '|' would break the browse encoding");
+                    return None;
+                }
+                let browsable = e.kind == Kind::Dir;
+                // The file stem reads better in a car than "01 Track.m4a",
+                // and costs nothing - a real title would mean opening every
+                // file to read its tags before the list could be shown.
+                let title = if browsable {
+                    e.label.clone()
+                } else {
+                    e.path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| e.label.clone())
+                };
+                Some(format!("{}|{}|{}", if browsable { "B" } else { "P" }, path, title))
+            }),
+    );
+
+    lines
+}
+
 /// How deep a folder tree is followed.
 ///
 /// Artist/Album/Disc is three; the limit only stops a symlink loop or a
@@ -62,6 +218,69 @@ pub fn audio_paths_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     collect_audio(dir, 0, &mut out);
     out
+}
+
+/// Something to play *now*, found without walking the whole tree.
+///
+/// A full walk of a real library is thousands of files and takes the better
+/// part of a minute on a phone, which is a long time to stand in a car park
+/// after pressing "shuffle all music". This descends a single branch instead
+/// and returns the first folder that has anything in it, so playback can
+/// start in a moment and the full queue can replace this when the walk lands.
+///
+/// `pick` chooses the branch: `None` takes the first subfolder at each step,
+/// which makes the result **the beginning of what [`audio_paths_under`] would
+/// return** - so the track playing keeps its place when the long list arrives.
+/// `Some(seed)` starts from a seeded subfolder instead, because a shuffle that
+/// always opened with the same album would not look like one.
+pub fn first_tracks_under(dir: &Path, pick: Option<usize>) -> Vec<PathBuf> {
+    first_tracks(dir, pick, 0)
+}
+
+fn first_tracks(dir: &Path, pick: Option<usize>, depth: u32) -> Vec<PathBuf> {
+    if depth > MAX_DEPTH {
+        return Vec::new();
+    }
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for item in read.flatten() {
+        let path = item.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if item.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            dirs.push((name.to_lowercase(), path));
+        } else if rustamp_audio::is_supported_extension(&path) {
+            files.push((name.to_lowercase(), path));
+        }
+    }
+    // This folder's own tracks come first in a full walk, so they come first
+    // here too.
+    if !files.is_empty() {
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        return files.into_iter().map(|(_, p)| p).collect();
+    }
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    let start = pick.map_or(0, |seed| seed % dirs.len());
+    // A folder of artwork and nothing else is passed over, exactly as the
+    // full walk passes over it.
+    for step in 0..dirs.len() {
+        let (_, sub) = &dirs[(start + step) % dirs.len()];
+        let found = first_tracks(sub, pick, depth + 1);
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    Vec::new()
 }
 
 /// Depth-first, tracks before subfolders, each sorted the case-insensitive
@@ -345,6 +564,75 @@ mod tests {
     }
 
     #[test]
+    fn the_quick_start_list_is_the_beginning_of_the_full_walk() {
+        // What makes the staged queue safe to replace later: the track that
+        // started playing is in the same place in the long list, so Next
+        // carries on rather than jumping.
+        let root = fixture("quick-prefix");
+        let deep = root.join("alpha album").join("Disc 2");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("01 first.mp3"), b"x").unwrap();
+
+        let full = audio_paths_under(&root);
+        let quick = first_tracks_under(&root, None);
+        assert!(!quick.is_empty());
+        assert_eq!(quick, full[..quick.len()], "the short list must be a prefix");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_quick_start_descends_past_folders_with_no_music_in_them() {
+        // A library of artist folders has nothing loose at the top, so the
+        // probe has to go down a level - and step over an artwork-only
+        // folder on the way, exactly as the full walk does.
+        let root = std::env::temp_dir()
+            .join(format!("rustamp-browser-{}-quick-deep", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("aa artwork")).unwrap();
+        std::fs::write(root.join("aa artwork").join("cover.jpg"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("bb artist").join("album")).unwrap();
+        std::fs::write(root.join("bb artist").join("album").join("01.mp3"), b"x").unwrap();
+
+        let quick = first_tracks_under(&root, None);
+        assert_eq!(quick, [root.join("bb artist").join("album").join("01.mp3")]);
+        assert_eq!(quick, audio_paths_under(&root), "still the start of the walk");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_seeded_quick_start_can_open_on_a_different_folder() {
+        // Shuffle should not always begin with the same album.
+        let root = std::env::temp_dir()
+            .join(format!("rustamp-browser-{}-quick-seed", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for name in ["a artist", "b artist", "c artist"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("track.mp3"), b"x").unwrap();
+        }
+        let picked: Vec<PathBuf> = (0..3)
+            .map(|seed| first_tracks_under(&root, Some(seed))[0].clone())
+            .collect();
+        // One per folder, each a real track.
+        let mut folders: Vec<&Path> = picked.iter().map(|p| p.parent().unwrap()).collect();
+        folders.sort();
+        folders.dedup();
+        assert_eq!(folders.len(), 3, "a seed should reach every folder: {picked:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_quick_start_on_an_empty_library_finds_nothing() {
+        let root = std::env::temp_dir()
+            .join(format!("rustamp-browser-{}-quick-empty", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("artwork")).unwrap();
+        std::fs::write(root.join("artwork").join("cover.jpg"), b"x").unwrap();
+        assert!(first_tracks_under(&root, None).is_empty());
+        assert!(first_tracks_under(&root, Some(7)).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_folder_with_no_music_under_it_queues_nothing() {
         let root = std::env::temp_dir()
             .join(format!("rustamp-browser-{}-empty", std::process::id()));
@@ -466,6 +754,88 @@ mod tests {
         // A list shorter than the window never scrolls at all.
         b.scroll_by(99, 100);
         assert_eq!(b.scroll, 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_root_offers_a_browsable_way_to_the_library_wide_commands() {
+        // The point of the indirection: Android Auto drops playable children
+        // of the root, so "shuffle everything" has to sit behind a row the
+        // car will actually draw.
+        let root = fixture("root-rows");
+        let lines = browse_lines(&root, "");
+        assert_eq!(lines[0], format!("B|{ALL_MUSIC_ID}|All music"));
+        assert!(
+            !lines.iter().skip(1).any(|l| l.starts_with("P|rustamp:")),
+            "no loose command rows at the root: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_all_music_row_holds_shuffle_and_play_for_the_whole_library() {
+        let root = fixture("all-music");
+        let lines = browse_lines(&root, ALL_MUSIC_ID);
+        let r = root.display();
+        assert_eq!(
+            lines,
+            [
+                format!("P|rustamp:shuffle:{r}|Shuffle all music"),
+                format!("P|rustamp:play:{r}|Play all music"),
+            ]
+        );
+        // And they come back as commands against the library root, not as a
+        // track to open.
+        assert_eq!(
+            parse_media_id(&root, &format!("rustamp:shuffle:{r}")),
+            Chosen::Folder { dir: root.clone(), shuffle: true }
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_offers_play_all_and_shuffle_all_of_itself() {
+        let root = fixture("folder-rows");
+        let album = root.join("Zebra Album");
+        let lines = browse_lines(&root, &album.to_string_lossy());
+        let a = album.display();
+        assert_eq!(lines[0], format!("P|rustamp:play:{a}|Play all"));
+        assert_eq!(lines[1], format!("P|rustamp:shuffle:{a}|Shuffle all"));
+        // Then its contents, by stem rather than filename.
+        assert_eq!(lines[2], format!("P|{}|deep", album.join("deep.ogg").display()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_track_id_is_a_track_and_a_folder_id_is_a_folder() {
+        let root = fixture("ids");
+        let track = root.join("b-track.mp3");
+        assert_eq!(
+            parse_media_id(&root, &track.to_string_lossy()),
+            Chosen::Track(track)
+        );
+        let album = root.join("Zebra Album");
+        assert_eq!(
+            parse_media_id(&root, &album.to_string_lossy()),
+            Chosen::Folder { dir: album, shuffle: false }
+        );
+        assert_eq!(parse_media_id(&root, ALL_MUSIC_ID), Chosen::AllMusic);
+        assert_eq!(
+            parse_media_id(&root, ""),
+            Chosen::Folder { dir: root.clone(), shuffle: false },
+            "an empty id is how the car asks for the top of the tree"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_id_pointing_out_of_the_music_root_is_refused() {
+        // The service is exported so the car can reach it, which means the
+        // id cannot be trusted - a play-all of "/" would walk the device.
+        let root = fixture("refuse");
+        assert_eq!(parse_media_id(&root, "/etc/passwd"), Chosen::Nothing);
+        assert_eq!(parse_media_id(&root, "rustamp:shuffle:/"), Chosen::Nothing);
+        assert!(browse_lines(&root, "/data/data/com.example").is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

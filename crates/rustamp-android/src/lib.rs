@@ -14,6 +14,7 @@
 //! exists to test, so it is plain portable code with tests, not Android code.
 
 pub mod browser;
+pub mod scan;
 pub mod tone;
 
 #[cfg(target_os = "android")]
@@ -707,6 +708,9 @@ mod android {
 
     /// Redraw pace while playing. The desktop build uses the same 33ms.
     const FRAME: Duration = Duration::from_millis(33);
+    /// How often to wake while there is no surface to draw into. Only here to
+    /// keep the loop alive; nothing is drawn until the window comes back.
+    const IDLE_FRAME: Duration = Duration::from_millis(500);
     /// How often to re-ask Java whether the permission has been granted.
     /// `NativeActivity` gives us no callback, so this is a poll - but at 30fps
     /// it would attach to the JVM thirty times a second for nothing.
@@ -1485,6 +1489,16 @@ mod android {
             // us instead - and it is waiting on this loop to finish.
             if platform::activity_destroying() {
                 event_loop.exit();
+                return;
+            }
+            // Nothing to draw into: the activity is in the background, and
+            // playback is the pump's business rather than this loop's. Now
+            // that the phone is expected to be left playing - in a pocket, in
+            // a car - a 30fps frame against a surface that is gone is battery
+            // spent on nothing.
+            if self.window.is_none() {
+                event_loop
+                    .set_control_flow(ControlFlow::WaitUntil(Instant::now() + IDLE_FRAME));
                 return;
             }
             self.tick();

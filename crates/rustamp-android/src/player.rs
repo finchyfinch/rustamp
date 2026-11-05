@@ -87,7 +87,7 @@ pub struct Player {
 
     /// What the MediaSession was last told, so it is only spoken to when it
     /// would hear something different.
-    last_pushed: Option<(bool, String)>,
+    last_pushed: Option<(bool, String, bool)>,
     next_state_push: Instant,
     /// The track whose cover the service already holds.
     art_for: Option<PathBuf>,
@@ -138,10 +138,21 @@ impl Player {
         if self.browser.is_some() {
             return;
         }
-        if let Some(root) = platform::music_root() {
-            log::info!("opening {} without the window", root.display());
-            self.browser = Some(Browser::new(root));
-        }
+        let Some(root) = platform::music_root() else { return };
+        // On the folder of whatever is already playing, where there is one.
+        // Opening the player's own window while the car is playing should
+        // show the album coming out of the speakers, not the top of Music -
+        // and it gives Next and Previous something to step through straight
+        // away.
+        let dir = self
+            .playing
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|d| d.starts_with(&root))
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| root.clone());
+        log::info!("opening {} without the window", dir.display());
+        self.browser = Some(Browser::at(root, dir));
     }
 
     /// Begin playing, or pick up from where pause left off.
@@ -265,6 +276,22 @@ impl Player {
         self.browser = Some(Browser::at(root, dir));
     }
 
+    /// Put the browser on `dir`, if that is somewhere inside Music.
+    ///
+    /// Only cosmetic now: Next and Previous follow the queue once there is
+    /// one, so this is about what the phone's list is showing rather than
+    /// about what plays next.
+    fn show_folder(&mut self, dir: &Path) {
+        let Some(root) = platform::music_root() else { return };
+        if !dir.starts_with(&root) {
+            return;
+        }
+        if self.browser.as_ref().is_some_and(|b| b.cwd() == dir) {
+            return;
+        }
+        self.browser = Some(Browser::at(root, dir));
+    }
+
     /// Move to the next or previous track in the folder being browsed.
     /// What Next, Previous and shuffle move through: the queue if a folder
     /// was chosen, otherwise the folder on screen.
@@ -286,13 +313,30 @@ impl Player {
     /// shuffle is asking for.
     pub fn play_folder(&mut self, dir: &Path) {
         let tracks = browser::audio_paths_under(dir);
+        self.play_tracks(tracks, dir);
+    }
+
+    /// Play an already-walked list of tracks as the queue.
+    ///
+    /// Kept apart from the walk for the same reason [`extend_queue`] is: the
+    /// whole library is thousands of files and takes long enough that it must
+    /// not happen while the player's lock is held.
+    ///
+    /// [`extend_queue`]: Player::extend_queue
+    pub fn play_tracks(&mut self, tracks: Vec<PathBuf>, dir: &Path) {
         if tracks.is_empty() {
             log::info!("nothing to play under {}", dir.display());
+            self.say("no music here");
             return;
         }
         log::info!("queued {} tracks under {}", tracks.len(), dir.display());
         self.queue = tracks;
         self.queue_root = Some(dir.to_path_buf());
+        // Show what was chosen. Pick an album in the car and the phone's list
+        // should be on that album when you next look at it, not wherever it
+        // happened to be - and for "shuffle all music" that is the top of
+        // Music, which is equally honest about what is playing.
+        self.show_folder(dir);
         if self.shuffle {
             self.playing = None;
             self.play_random();
@@ -300,6 +344,85 @@ impl Player {
             let first = self.queue[0].clone();
             self.play_file(first);
         }
+    }
+
+    /// Walk `dir` on a thread of its own, then play everything under it.
+    ///
+    /// This is what the car's "Play all" and "Shuffle all music" rows reach.
+    /// The walk cannot happen here: the pump holds the player's lock while it
+    /// runs, and a walk of the whole library would freeze the screen and
+    /// leave the car waiting on a tap it had already made. The library's own
+    /// walk is remembered by `scan`, so in practice that one starts at once.
+    fn queue_folder(&mut self, dir: PathBuf, shuffle: bool) {
+        // Set before the walk, so the car's shuffle light is right while it
+        // is still going and `play_tracks` starts in the right place.
+        self.shuffle = shuffle;
+        self.say(if shuffle { "shuffling..." } else { "scanning..." });
+        let walking = dir.clone();
+        let spawned = std::thread::Builder::new()
+            .name("rustamp-queue".into())
+            .spawn(move || {
+                // One folder is walked on the spot - it is quick, and keeps
+                // playing an album from throwing away the library's own walk.
+                let is_library = platform::music_root().as_deref() == Some(walking.as_path());
+                if !is_library {
+                    let tracks = browser::audio_paths_under(&walking);
+                    with_player(|p| p.play_tracks(tracks, &walking));
+                    return;
+                }
+                // The whole library, and it has already been walked: play it.
+                if let Some(tracks) = crate::scan::library_if_ready(&walking) {
+                    with_player(|p| p.play_tracks(tracks.to_vec(), &walking));
+                    return;
+                }
+                // The walk is still going, and waiting it out is half a
+                // minute of silence in a car park. Start on one folder now,
+                // then take the full list when it arrives.
+                let pick = shuffle.then(seed);
+                let first = browser::first_tracks_under(&walking, pick);
+                let started = with_player(|p| {
+                    p.play_tracks(first, &walking);
+                    p.queued() > 0
+                });
+                let full = crate::scan::library(&walking);
+                with_player(|p| {
+                    if started {
+                        p.widen_queue(full.to_vec(), &walking);
+                    } else {
+                        // The probe found nothing - a branch of artwork, or
+                        // a folder that would not open. The full walk is the
+                        // better answer, late or not.
+                        p.play_tracks(full.to_vec(), &walking);
+                    }
+                });
+            });
+        if let Err(e) = spawned {
+            log::error!("could not start the walk of {}: {e}", dir.display());
+            // Better a frozen moment than nothing happening at all.
+            self.play_folder(&dir);
+        }
+    }
+
+    /// Swap a staged queue for the full walk of the same folder, leaving the
+    /// track that is playing alone.
+    ///
+    /// The staged queue was one folder, chosen so that playback could start
+    /// before the library had been walked. For ordered play it is the start
+    /// of this longer list, so the playing track keeps its place and Next
+    /// simply carries on; for shuffle the order never mattered.
+    pub fn widen_queue(&mut self, tracks: Vec<PathBuf>, dir: &Path) {
+        // Something else was chosen while the walk ran - another album in
+        // the car, a track on the phone - and that choice wins.
+        if self.queue_root.as_deref() != Some(dir) {
+            log::info!("the walk of {} finished, but the queue has moved on", dir.display());
+            return;
+        }
+        if tracks.len() <= self.queue.len() {
+            return;
+        }
+        log::info!("queue widened from {} to {} tracks", self.queue.len(), tracks.len());
+        self.queue = tracks;
+        self.say(format!("{} tracks", self.queue.len()));
     }
 
     /// Append everything under `dir` to the queue, without disturbing what is
@@ -421,12 +544,7 @@ impl Player {
         if tracks.is_empty() {
             return;
         }
-        // One random pick does not justify a dependency; the clock's
-        // nanoseconds are unpredictable enough to choose a track.
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos() as usize);
-        let mut i = seed % tracks.len();
+        let mut i = seed() % tracks.len();
         // Shuffle landing on the track that just finished looks broken, so
         // step off it when there is anywhere else to go.
         if tracks.len() > 1 {
@@ -575,19 +693,31 @@ impl Player {
                 // Previous stays in order. There is no history to step back
                 // through, and a random track is not a previous one.
                 Action::Prev => self.skip(-1),
+                // The shuffle button in the car. It sets rather than flips,
+                // so the skin's own button and the car's cannot end up
+                // disagreeing about which way shuffle is.
+                Action::Shuffle(on) => {
+                    log::info!("shuffle {on} (from the system)");
+                    self.shuffle = on;
+                }
             }
         }
 
-        // Tracks chosen in the car. Taking only the last avoids churning
+        // What was chosen in the car. Taking only the last avoids churning
         // through a burst of taps, and the newest is what was meant.
-        if let Some(path) = platform::take_play_requests().pop() {
-            if path.is_dir() {
-                // The car's "Play all" row hands back the folder itself.
-                self.play_folder(&path);
-            } else {
-                self.clear_queue();
-                self.follow_in_browser(&path);
-                self.play_file(path);
+        if let Some(chosen) = platform::take_play_requests().pop() {
+            match chosen {
+                browser::Chosen::Track(path) => {
+                    // Choosing one track means Next and Previous follow that
+                    // folder again, not whatever was queued earlier.
+                    self.clear_queue();
+                    self.follow_in_browser(&path);
+                    self.play_file(path);
+                }
+                browser::Chosen::Folder { dir, shuffle } => self.queue_folder(dir, shuffle),
+                // Browsable rows are not played, and a refused id is not
+                // acted on at all.
+                browser::Chosen::AllMusic | browser::Chosen::Nothing => {}
             }
         }
 
@@ -638,7 +768,10 @@ impl Player {
             self.art_for = self.playing.clone();
         }
 
-        let current = (playing, self.title.clone());
+        // Shuffle is in here so that toggling it pushes: the car draws its
+        // shuffle button from what the session was last told, and without
+        // this it would wait for the track to change before it moved.
+        let current = (playing, self.title.clone(), self.shuffle);
         // The heartbeat is only for the position, which only moves while the
         // track does. A stopped player that kept re-posting its notification
         // every few seconds would be burning battery to say nothing.
@@ -652,10 +785,21 @@ impl Player {
             &self.artist,
             self.engine.position().as_millis() as i64,
             self.engine.duration().unwrap_or_default().as_millis() as i64,
+            self.shuffle,
         );
         self.last_pushed = Some(current);
         self.next_state_push = Instant::now() + HEARTBEAT;
     }
+}
+
+/// Something unpredictable to pick with.
+///
+/// One random choice does not justify a dependency; the clock's nanoseconds
+/// are unpredictable enough to choose a track or a folder.
+fn seed() -> usize {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize)
 }
 
 /// The one player in the process.

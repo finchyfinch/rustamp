@@ -71,6 +71,18 @@ public class PlayerService extends MediaBrowserService {
     private static final String ACTION_PREFIX = "com.rustamp.spike.action.";
 
     /**
+     * The shuffle button offered to the car, named by what pressing it does.
+     *
+     * <p>A custom action because the framework MediaSession has no shuffle
+     * mode at all - {@code setShuffleMode} and {@code ACTION_SET_SHUFFLE_MODE}
+     * exist only in the AndroidX compat library, which this Gradle-free APK
+     * does not carry. Android Auto draws custom actions on its now-playing
+     * screen, so this is the one way to put shuffle in front of the driver.
+     */
+    private static final String SHUFFLE_ON = "com.rustamp.spike.SHUFFLE_ON";
+    private static final String SHUFFLE_OFF = "com.rustamp.spike.SHUFFLE_OFF";
+
+    /**
      * What the session says it can do. PLAY_FROM_MEDIA_ID is the one the car
      * needs: without it, tapping a track in the browse tree is refused before
      * the callback is ever reached.
@@ -122,6 +134,15 @@ public class PlayerService extends MediaBrowserService {
     /** Ask Rust to play this file. */
     private static native void nativePlayPath(String path);
 
+    /**
+     * Tell Rust which way the shuffle button in the car was moved.
+     *
+     * <p>A state rather than a toggle: the car draws the button from what the
+     * session was last told, so a flip crossing with a push would leave the
+     * two disagreeing about which way shuffle is.
+     */
+    private static native void nativeSetShuffle(boolean on);
+
     /** Tell Rust the system gave audio focus away, or handed it back. */
     private static native void nativeAudioFocus(int change);
 
@@ -147,6 +168,8 @@ public class PlayerService extends MediaBrowserService {
 
     private MediaSession session;
     private boolean playing;
+    /** Whether Rust is shuffling, so the car's button can show which way. */
+    private boolean shuffle;
     private String title = "RustAmp";
     private String artist = "";
     /** The current track's cover, decoded once per track. Null when it has none. */
@@ -185,7 +208,21 @@ public class PlayerService extends MediaBrowserService {
             @Override public void onSkipToNext() { nativeTransport(NEXT); }
             @Override public void onSkipToPrevious() { nativeTransport(PREV); }
 
-            /** Tapping a track in the car. The media id is the file path. */
+            /** The shuffle button on the car's now-playing screen. */
+            @Override public void onCustomAction(String action, Bundle extras) {
+                if (SHUFFLE_ON.equals(action)) {
+                    nativeSetShuffle(true);
+                } else if (SHUFFLE_OFF.equals(action)) {
+                    nativeSetShuffle(false);
+                } else {
+                    android.util.Log.w("RustAmp", "unknown custom action " + action);
+                }
+            }
+
+            /**
+             * Tapping a row in the car. The media id is a track, a folder, or
+             * one of the play-all commands; Rust reads which.
+             */
             @Override public void onPlayFromMediaId(String mediaId, Bundle extras) {
                 // Logged from Java on purpose: android_logger is initialised
                 // by android_main, so in a process the car bound without ever
@@ -197,6 +234,10 @@ public class PlayerService extends MediaBrowserService {
                 }
             }
         });
+        // What the lock screen, the notification and the car mean by "open
+        // the app". Without it there is nothing behind the mini player, which
+        // is all the phone shows when the car started us.
+        session.setSessionActivity(openAppIntent());
         session.setActive(true);
 
         // A session with no state at all advertises no actions, and the car
@@ -204,9 +245,9 @@ public class PlayerService extends MediaBrowserService {
         // selection" instead. The car binds this service directly, without
         // ever opening the player's window, so the first state has to be
         // published here rather than waiting for the event loop's first push.
-        session.setPlaybackState(new PlaybackState.Builder()
+        session.setPlaybackState(withShuffleAction(new PlaybackState.Builder()
                 .setActions(TRANSPORT_ACTIONS)
-                .setState(PlaybackState.STATE_STOPPED, 0L, 0.0f)
+                .setState(PlaybackState.STATE_STOPPED, 0L, 0.0f))
                 .build());
 
         watchAudioRouting();
@@ -365,7 +406,12 @@ public class PlayerService extends MediaBrowserService {
 
     /** Push the current transport state into the session and notification. */
     public static void updateState(
-            boolean isPlaying, String trackTitle, String trackArtist, long posMs, long durMs) {
+            boolean isPlaying,
+            String trackTitle,
+            String trackArtist,
+            long posMs,
+            long durMs,
+            boolean isShuffling) {
         PlayerService self = instance;
         if (self == null) {
             return;
@@ -373,6 +419,7 @@ public class PlayerService extends MediaBrowserService {
         self.playing = isPlaying;
         self.title = trackTitle == null || trackTitle.isEmpty() ? "RustAmp" : trackTitle;
         self.artist = trackArtist == null ? "" : trackArtist;
+        self.shuffle = isShuffling;
         self.publish(posMs, durMs);
     }
 
@@ -502,12 +549,12 @@ public class PlayerService extends MediaBrowserService {
         if (session == null) {
             return;
         }
-        session.setPlaybackState(new PlaybackState.Builder()
+        session.setPlaybackState(withShuffleAction(new PlaybackState.Builder()
                 .setActions(TRANSPORT_ACTIONS)
                 .setState(
                         playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                         posMs,
-                        playing ? 1.0f : 0.0f)
+                        playing ? 1.0f : 0.0f))
                 .build());
 
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
@@ -528,6 +575,52 @@ public class PlayerService extends MediaBrowserService {
                 .notify(NOTIFICATION_ID, buildNotification());
     }
 
+    /**
+     * Add the shuffle button, named and drawn by the state it would move to.
+     *
+     * <p>The icon has to come from this package's own resources - a custom
+     * action's icon id is resolved against the session's owner - and the APK
+     * has no generated {@code R} class, so it is looked up by name.
+     */
+    private PlaybackState.Builder withShuffleAction(PlaybackState.Builder state) {
+        int icon = drawable(shuffle ? "ic_shuffle_on" : "ic_shuffle");
+        if (icon == 0) {
+            // A custom action whose icon will not resolve is dropped by the
+            // car, so say so rather than leaving a button that silently
+            // never appears.
+            android.util.Log.w("RustAmp", "no shuffle icon; the car gets no shuffle button");
+            return state;
+        }
+        return state.addCustomAction(new PlaybackState.CustomAction.Builder(
+                        shuffle ? SHUFFLE_OFF : SHUFFLE_ON,
+                        shuffle ? "Shuffle off" : "Shuffle on",
+                        icon)
+                .build());
+    }
+
+    private int drawable(String name) {
+        return getResources().getIdentifier(name, "drawable", getPackageName());
+    }
+
+    /**
+     * Open the player's own window.
+     *
+     * <p>This is the answer to "the car started RustAmp and the phone only
+     * has a mini player": a media notification with no content intent is a
+     * dead end, and when Android Auto bound this service there is no activity
+     * in the process at all. ACTION_MAIN with CATEGORY_LAUNCHER, so an
+     * existing task is brought forward rather than a second one stacked on
+     * top of it.
+     */
+    private PendingIntent openAppIntent() {
+        Intent intent = new Intent(this, PlayerActivity.class)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
     private PendingIntent transportIntent(int action) {
         Intent intent = new Intent(this, PlayerService.class)
                 .setAction(ACTION_PREFIX + action);
@@ -544,6 +637,9 @@ public class PlayerService extends MediaBrowserService {
                         Icon_PLAY, "Play", transportIntent(PLAY)).build();
 
         return new Notification.Builder(this, CHANNEL)
+                // Tapping the mini player opens the player, which is how the
+                // phone gets a full RustAmp when the car started it.
+                .setContentIntent(openAppIntent())
                 .setContentTitle(title)
                 .setContentText(artist.isEmpty() ? "RustAmp" : artist)
                 .setLargeIcon(artwork)
