@@ -15,6 +15,7 @@
 
 pub mod browser;
 pub mod scan;
+pub mod state;
 pub mod tone;
 
 #[cfg(target_os = "android")]
@@ -1528,6 +1529,11 @@ mod android {
         if let Err(e) = std::fs::create_dir_all(&data_dir) {
             log::warn!("could not create {}: {e}", data_dir.display());
         }
+        // Before anything touches the player: this is where the state file
+        // lives, and the first thing the player does is read it. In a
+        // process the car started the service has already done both.
+        platform::set_data_dir(&data_dir);
+        player::restore();
         let tone_path = data_dir.join("rustamp-sweep.wav");
         match tone::write_sweep(&tone_path, 44_100, 30.0, 80.0, 8_000.0) {
             Ok(()) => log::info!("wrote test sweep to {}", tone_path.display()),
@@ -1555,12 +1561,11 @@ mod android {
         // The player may already exist: the car can bind the service, and
         // the pump can be playing, before anyone opens the window.
         player::with_player(|p| {
+            // Kept as the last resort for a device with no music on it, but
+            // not loaded: the restored track, or the browser, is the way in,
+            // and a sweep sitting in the engine is what used to come out of
+            // the speakers when play was pressed after a restart.
             p.tone = Some(tone_path.clone());
-            if p.playing.is_none() {
-                // Loaded but not started: the browser is the way in now, and
-                // the sweep is only the fallback for a device with no music.
-                p.engine.load(&tone_path, false);
-            }
         });
         player::ensure_pump();
         log::info!("engine started");

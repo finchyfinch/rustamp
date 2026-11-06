@@ -21,6 +21,7 @@ use rustamp_audio::{Engine, EqSettings, PlaybackState};
 
 use crate::browser::{self, Browser};
 use crate::platform::{self, Action, Focus};
+use crate::state::{self, Saved};
 
 /// How often the pump looks at playback. Fast enough that the end of a track
 /// is not audible as a gap, slow enough to be nothing on a phone's battery
@@ -31,6 +32,11 @@ const PUMP_INTERVAL: Duration = Duration::from_millis(150);
 /// nothing has changed. The system extrapolates the position from the last
 /// state it was given, so without this the car's scrubber drifts after a seek.
 const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// How often the position is written down while something is playing.
+/// Everything else is written the moment it changes, so this only decides how
+/// much of a track can be lost if the process is killed - a few seconds.
+const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How far down to turn while something else wants to be heard over the top.
 /// A navigation prompt should win comfortably without the music disappearing.
@@ -94,6 +100,17 @@ pub struct Player {
     /// Whether the service has been asked to go foreground for this run of
     /// playback, so it is asked once rather than every pump.
     foreground: bool,
+
+    /// Whether the last run's state has been picked up. Both the activity
+    /// and the service ask for it, and whichever gets there first wins.
+    restored: bool,
+    /// What is on disk, so it is only written when it would say something
+    /// different.
+    last_saved: Option<Saved>,
+    next_save: Instant,
+    /// Whether the queue the last run was playing from is being walked
+    /// again, so it is asked for once rather than on every transport.
+    queue_rebuilding: bool,
 }
 
 impl Player {
@@ -125,7 +142,156 @@ impl Player {
             next_state_push: Instant::now(),
             art_for: None,
             foreground: false,
+            restored: false,
+            last_saved: None,
+            next_save: Instant::now(),
+            queue_rebuilding: false,
         }
+    }
+
+    /// Pick up where the last run left off.
+    ///
+    /// Settings come back at once; the track comes back loaded but stopped,
+    /// so the player opens showing what was playing and Play carries on from
+    /// where it stopped rather than starting the test sweep. The queue is
+    /// not rebuilt here - see [`ensure_queue`] - because walking a library
+    /// takes half a minute and opening the app to look at it should not.
+    ///
+    /// [`ensure_queue`]: Player::ensure_queue
+    fn restore(&mut self, dir: &Path) {
+        if self.restored {
+            return;
+        }
+        self.restored = true;
+        let saved = Saved::load(&dir.join(state::FILE));
+
+        self.set_volume(saved.volume);
+        self.set_balance(saved.balance);
+        self.eq = saved.eq();
+        self.apply_eq();
+        self.shuffle = saved.shuffle;
+        self.repeat = saved.repeat;
+        self.queue_root = saved.queue_root.clone();
+
+        // `sanitized` has already dropped a track that is no longer there.
+        if let Some(track) = saved.track.clone() {
+            let meta = rustamp_library::read_metadata(&track);
+            self.title = meta.display_title();
+            self.track_title = meta.title.clone().unwrap_or_else(|| meta.file_stem());
+            self.artist = meta.artist.clone().or_else(|| meta.album_artist.clone())
+                .unwrap_or_default();
+            // Loaded but not started, so the position and length show and
+            // Play has something to resume.
+            self.engine.load(&track, false);
+            self.paused_at = Some(Duration::from_secs_f64(saved.position_secs));
+            self.playing = Some(track);
+            log::info!(
+                "restored {} at {:.0}s (shuffle {}, queue from {:?})",
+                self.title,
+                saved.position_secs,
+                self.shuffle,
+                self.queue_root,
+            );
+        }
+        self.last_saved = Some(saved);
+    }
+
+    /// Rebuild the queue the last run was playing from.
+    ///
+    /// Only when something actually needs it - pressing play, or reaching
+    /// the end of a track - because the library walk is half a minute and
+    /// opening the app is not a reason to spend it. Returns at once; the
+    /// walk is on its own thread, and the queue appears when it lands.
+    fn ensure_queue(&mut self) {
+        if !self.queue.is_empty() || self.queue_rebuilding {
+            return;
+        }
+        let Some(root) = self.queue_root.clone() else {
+            return;
+        };
+        self.queue_rebuilding = true;
+        log::info!("rebuilding the queue from {}", root.display());
+        let spawned = std::thread::Builder::new()
+            .name("rustamp-requeue".into())
+            .spawn(move || {
+                let is_library = platform::music_root().as_deref() == Some(root.as_path());
+                let tracks = if is_library {
+                    crate::scan::library(&root).to_vec()
+                } else {
+                    browser::audio_paths_under(&root)
+                };
+                with_player(|p| p.adopt_restored_queue(tracks, &root));
+            });
+        if let Err(e) = spawned {
+            log::error!("could not rebuild the queue: {e}");
+            self.queue_rebuilding = false;
+        }
+    }
+
+    /// Take the rebuilt queue, unless something was chosen while it walked.
+    fn adopt_restored_queue(&mut self, tracks: Vec<PathBuf>, root: &Path) {
+        self.queue_rebuilding = false;
+        if self.queue_root.as_deref() != Some(root) || !self.queue.is_empty() {
+            log::info!("the queue moved on while {} was walked", root.display());
+            return;
+        }
+        if tracks.is_empty() {
+            return;
+        }
+        log::info!("queue restored: {} tracks under {}", tracks.len(), root.display());
+        self.queue = tracks;
+    }
+
+    /// What to write down.
+    fn snapshot(&self) -> Saved {
+        let position = if self.engine.state() == PlaybackState::Playing {
+            self.engine.position()
+        } else {
+            // Paused keeps where it stopped; stopped has already cleared it.
+            self.paused_at.unwrap_or_default()
+        };
+        let mut saved = Saved {
+            queue_root: self.queue_root.clone(),
+            track: self.playing.clone(),
+            position_secs: position.as_secs_f64(),
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+            volume: self.volume,
+            balance: self.balance,
+            ..Saved::default()
+        };
+        saved.set_eq(&self.eq);
+        saved
+    }
+
+    /// Write the state down when it has something new to say.
+    ///
+    /// Android kills a process without warning, so there is no moment on the
+    /// way out to do this in: anything that changes is written as it
+    /// happens, and the position - which changes constantly - every few
+    /// seconds while something is playing.
+    fn save_if_due(&mut self) {
+        let Some(dir) = platform::data_dir() else {
+            return;
+        };
+        let now = self.snapshot();
+        let due = match &self.last_saved {
+            Some(last) if now.differs_beyond_position(last) => true,
+            Some(_) => {
+                self.engine.state() == PlaybackState::Playing && Instant::now() >= self.next_save
+            }
+            None => true,
+        };
+        if !due {
+            return;
+        }
+        if let Err(e) = now.save(&dir.join(state::FILE)) {
+            log::warn!("could not write the state: {e}");
+            // Try again on the next turn rather than pretending it is saved.
+            return;
+        }
+        self.last_saved = Some(now);
+        self.next_save = Instant::now() + SAVE_INTERVAL;
     }
 
     /// Open the Music folder if it is known and nothing is open yet.
@@ -172,6 +338,10 @@ impl Player {
             return;
         }
         self.paused_by_focus = false;
+        // Pressing play is the moment the queue from the last run is worth
+        // walking for again, so that Next has somewhere to go by the time
+        // this track ends.
+        self.ensure_queue();
         // Nothing chosen yet. A queue beats the sweep - pressing play after
         // queueing something up should play that, not the test tone that
         // exists for a device with no music on it - and it goes through
@@ -183,19 +353,21 @@ impl Player {
                 self.play_file(first);
                 return;
             }
-            match self.tone.clone() {
-                Some(tone) => {
-                    self.engine.load(&tone, true);
-                    return;
-                }
-                // No sweep either, which is where a process the car started
-                // begins. The top of the folder is what a play button is
-                // expected to do.
-                None => {
-                    self.skip(1);
-                    return;
-                }
+            // The top of whatever folder is open, which is what a play
+            // button is expected to do.
+            self.skip(1);
+            if self.playing.is_some() {
+                return;
             }
+            // Nothing at all to play: no queue, no folder, nothing restored.
+            // Only now is the test sweep the honest answer - it exists for a
+            // device with no music on it, and hearing it when there *is*
+            // music means something upstream went wrong.
+            if let Some(tone) = self.tone.clone() {
+                log::info!("nothing to play; falling back to the test sweep");
+                self.engine.load(&tone, true);
+            }
+            return;
         }
 
         let at = self.paused_at.take();
@@ -299,6 +471,10 @@ impl Player {
         if !self.queue.is_empty() {
             return self.queue.clone();
         }
+        // Empty, but the last run was playing from somewhere: start walking
+        // it again. This returns at once, so this step falls back to the
+        // folder on screen and the queue takes over once it lands.
+        self.ensure_queue();
         self.ensure_browser();
         match &self.browser {
             Some(b) => b.audio_paths(),
@@ -730,6 +906,7 @@ impl Player {
         }
 
         self.push_state();
+        self.save_if_due();
     }
 
     /// Tell the MediaSession and the notification what the player is doing.
@@ -815,6 +992,19 @@ static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
 pub fn with_player<T>(f: impl FnOnce(&mut Player) -> T) -> T {
     let mut guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
     f(guard.get_or_insert_with(Player::new))
+}
+
+/// Pick up where the last run left off.
+///
+/// Safe to call from anywhere, as often as you like: the activity and the
+/// service both do, and whichever gets there first wins. Does nothing until
+/// the data directory is known, which is the one thing it needs.
+pub fn restore() {
+    let Some(dir) = platform::data_dir() else {
+        log::warn!("no data directory yet; nothing to restore from");
+        return;
+    };
+    with_player(|p| p.restore(&dir));
 }
 
 /// Start the thread that drives playback. Safe to call from anywhere, as

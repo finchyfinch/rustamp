@@ -2604,6 +2604,8 @@ dependencies = [
  "rustamp-library",
  "rustamp-skin",
  "rustamp-ui",
+ "serde",
+ "serde_json",
  "softbuffer",
  "winit",
 ]

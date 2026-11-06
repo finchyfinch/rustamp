@@ -252,6 +252,16 @@ pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeAttach(
         Err(e) => log::error!("could not hold on to the service class: {e}"),
     }
     adopt_android_context(&mut env, &context);
+
+    // Before the pump: the first thing the player does is pick up where the
+    // last run left off, and it cannot do that without knowing where the
+    // state file is. In a process the car started there is no activity to
+    // ask, so the application context answers instead.
+    match context_files_dir(&mut env, &context) {
+        Ok(dir) => set_data_dir(&dir),
+        Err(e) => log::error!("could not find the data directory: {e}"),
+    }
+    crate::player::restore();
     crate::player::ensure_pump();
 }
 
@@ -660,6 +670,37 @@ pub fn set_music_root(path: &std::path::Path) {
 
 pub fn music_root() -> Option<PathBuf> {
     MUSIC_ROOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The app's own data directory, where the state file lives.
+///
+/// Needs no permission, and is reachable from either kind of process: the
+/// activity knows it as `AndroidApp::internal_data_path`, and the service -
+/// where there is no activity at all - asks the application context for it.
+static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn set_data_dir(path: &std::path::Path) {
+    let mut dir = DATA_DIR.lock().unwrap_or_else(|e| e.into_inner());
+    if dir.as_deref() != Some(path) {
+        log::info!("data directory: {}", path.display());
+        *dir = Some(path.to_path_buf());
+    }
+}
+
+pub fn data_dir() -> Option<PathBuf> {
+    DATA_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// `Context.getFilesDir()`, for a process that has no activity to ask.
+fn context_files_dir(env: &mut JNIEnv, context: &JObject) -> jni::errors::Result<PathBuf> {
+    let file = env
+        .call_method(context, "getFilesDir", "()Ljava/io/File;", &[])?
+        .l()?;
+    let path = env
+        .call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+        .l()?;
+    let path: String = env.get_string(&JString::from(path))?.into();
+    Ok(PathBuf::from(path))
 }
 
 /// What the car has asked for, drained by the playback pump.

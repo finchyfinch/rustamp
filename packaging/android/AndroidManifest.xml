@@ -39,8 +39,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!--
+      The label is what the car's media list and the launcher show. The
+      package name still says "spike" and is deliberately left alone:
+      changing it would be a different app as far as Android is concerned,
+      losing the granted permissions and Android Auto's trust along with the
+      saved state.
+    -->
     <application
-        android:label="RustAmp Spike"
+        android:label="RustAmp"
         android:allowBackup="false">
 
         <!--
