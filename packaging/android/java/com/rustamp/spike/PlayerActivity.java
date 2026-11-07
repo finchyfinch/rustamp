@@ -69,6 +69,77 @@ public class PlayerActivity extends NativeActivity {
         };
     }
 
+    /** Hand a name the user typed back to the player. */
+    private static native void nativeCollectionNamed(String name);
+
+    /**
+     * Ask for a collection's name.
+     *
+     * <p>The skin has no text field — it is a bitmap of Winamp's — and a
+     * phone has no keyboard until something asks for one, so naming a
+     * playlist on the phone needs a real Android dialog. It is the only
+     * piece of framework UI in the app, which is why it is this small: one
+     * input, one button, and the answer goes straight back to Rust.
+     *
+     * <p>Called from the player's own thread, so the dialog is posted to the
+     * main thread rather than built here. Dismissing it says nothing, which
+     * leaves the chosen collection as it was.
+     *
+     * @param initial what to show in the box, usually the current collection
+     */
+    public void promptForCollection(final String initial) {
+        android.util.Log.i("RustAmp", "promptForCollection(" + initial + ")");
+        runOnUiThread(() -> {
+            try {
+                showCollectionDialog(initial);
+            } catch (Throwable t) {
+                // An exception here would otherwise take the whole process
+                // down from a posted Runnable, losing the playback with it.
+                android.util.Log.e("RustAmp", "could not show the dialog", t);
+            }
+        });
+    }
+
+    private void showCollectionDialog(final String initial) {
+        {
+            final android.widget.EditText input = new android.widget.EditText(this);
+            input.setSingleLine(true);
+            input.setHint("Collection name");
+            if (initial != null) {
+                input.setText(initial);
+                input.setSelection(input.getText().length());
+            }
+            // Room to breathe: an EditText dropped straight into a dialog
+            // sits against both edges.
+            int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+            android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+            frame.setPadding(pad, pad / 2, pad, 0);
+            frame.addView(input);
+
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Collect into")
+                    .setMessage("Tracks you add go to this playlist. "
+                            + "An existing name picks that one.")
+                    .setView(frame)
+                    .setPositiveButton("OK", (dialog, which) -> {
+                        String name = input.getText().toString().trim();
+                        if (!name.isEmpty()) {
+                            nativeCollectionNamed(name);
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+
+            input.requestFocus();
+            android.view.inputmethod.InputMethodManager ime =
+                    getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (ime != null) {
+                ime.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }
+            android.util.Log.i("RustAmp", "collection dialog shown");
+        }
+    }
+
     @Override
     protected void onDestroy() {
         // super.onDestroy blocks this thread until android_main returns, and

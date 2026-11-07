@@ -2601,6 +2601,7 @@ dependencies = [
  "log",
  "ndk-context",
  "rustamp-audio",
+ "rustamp-icon",
  "rustamp-library",
  "rustamp-skin",
  "rustamp-ui",

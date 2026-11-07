@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  "Add this track to a list": three list lines with a plus beside them.
+
+  Drawn here rather than taken from an icon set, for the same reason the
+  application icon is drawn in code - nothing to keep in step, and no
+  third-party artwork in the APK. A custom action's icon id is resolved
+  against the session owner's package, so it has to live here.
+
+  Literal white rather than a theme attribute or a framework colour: the car
+  inflates this against its own context, where `?android:attr/...` does not
+  resolve and the action comes out as a broken-icon triangle. Seen in the
+  Desktop Head Unit. Android Auto tints it to suit the car anyway.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#ffffffff">
+
+    <!-- The list: two full lines and a short one, leaving room for the plus. -->
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M3,6h13v2h-13z" />
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M3,10h13v2h-13z" />
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M3,14h8v2h-8z" />
+
+    <!-- The plus, bottom right. -->
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M16,13h2v3h3v2h-3v3h-2v-3h-3v-2h3z" />
+</vector>

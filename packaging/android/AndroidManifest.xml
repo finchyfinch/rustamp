@@ -86,7 +86,9 @@
         <activity
             android:name="com.rustamp.spike.BrowseTestActivity"
             android:exported="true"
-            android:label="RustAmp browse test" />
+            android:excludeFromRecents="true"
+            android:label="RustAmp browse test"
+            android:showWhenLocked="true" />
 
         <!--
           Tells Android Auto that RustAmp is a media app. Without this the car

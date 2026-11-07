@@ -83,6 +83,16 @@ public class PlayerService extends MediaBrowserService {
     private static final String SHUFFLE_OFF = "com.rustamp.spike.SHUFFLE_OFF";
 
     /**
+     * "Keep this one": put the playing track into the chosen collection.
+     *
+     * <p>A second custom action, for the same reason as shuffle — the
+     * framework session has no notion of a playlist you add to, so the only
+     * way to offer it on a car's now-playing screen is to draw our own
+     * button.
+     */
+    private static final String COLLECT = "com.rustamp.spike.COLLECT";
+
+    /**
      * What the session says it can do. PLAY_FROM_MEDIA_ID is the one the car
      * needs: without it, tapping a track in the browse tree is refused before
      * the callback is ever reached.
@@ -143,6 +153,9 @@ public class PlayerService extends MediaBrowserService {
      */
     private static native void nativeSetShuffle(boolean on);
 
+    /** Add the playing track to the chosen collection. */
+    private static native void nativeCollect();
+
     /** Tell Rust the system gave audio focus away, or handed it back. */
     private static native void nativeAudioFocus(int change);
 
@@ -170,10 +183,23 @@ public class PlayerService extends MediaBrowserService {
     private boolean playing;
     /** Whether Rust is shuffling, so the car's button can show which way. */
     private boolean shuffle;
+    /** The collection tracks are added to, so the car's button can name it. */
+    private String collection;
     private String title = "RustAmp";
     private String artist = "";
-    /** The current track's cover, decoded once per track. Null when it has none. */
+    /**
+     * The cover published for the current track: its own where it has one,
+     * and the placeholder where it has not.
+     */
     private Bitmap artwork;
+    /**
+     * RustAmp's icon, shown for a track with no cover of its own.
+     *
+     * <p>Static, so it outlives any one service instance - Rust sends it once
+     * and would not know to send it again. Null only in the moment before
+     * that first call.
+     */
+    private static Bitmap placeholder;
     /** Whether startForeground has been called, so it is only called once. */
     private boolean foreground;
     /** Built once and reused, because abandoning needs the same object. */
@@ -214,6 +240,8 @@ public class PlayerService extends MediaBrowserService {
                     nativeSetShuffle(true);
                 } else if (SHUFFLE_OFF.equals(action)) {
                     nativeSetShuffle(false);
+                } else if (COLLECT.equals(action)) {
+                    nativeCollect();
                 } else {
                     android.util.Log.w("RustAmp", "unknown custom action " + action);
                 }
@@ -245,7 +273,7 @@ public class PlayerService extends MediaBrowserService {
         // selection" instead. The car binds this service directly, without
         // ever opening the player's window, so the first state has to be
         // published here rather than waiting for the event loop's first push.
-        session.setPlaybackState(withShuffleAction(new PlaybackState.Builder()
+        session.setPlaybackState(withCustomActions(new PlaybackState.Builder()
                 .setActions(TRANSPORT_ACTIONS)
                 .setState(PlaybackState.STATE_STOPPED, 0L, 0.0f))
                 .build());
@@ -411,7 +439,8 @@ public class PlayerService extends MediaBrowserService {
             String trackArtist,
             long posMs,
             long durMs,
-            boolean isShuffling) {
+            boolean isShuffling,
+            String collectInto) {
         PlayerService self = instance;
         if (self == null) {
             return;
@@ -420,6 +449,7 @@ public class PlayerService extends MediaBrowserService {
         self.title = trackTitle == null || trackTitle.isEmpty() ? "RustAmp" : trackTitle;
         self.artist = trackArtist == null ? "" : trackArtist;
         self.shuffle = isShuffling;
+        self.collection = collectInto == null || collectInto.isEmpty() ? null : collectInto;
         self.publish(posMs, durMs);
     }
 
@@ -437,15 +467,47 @@ public class PlayerService extends MediaBrowserService {
             return;
         }
         if (encoded == null || encoded.length == 0) {
-            self.artwork = null;
+            self.artwork = placeholder;
             return;
         }
         try {
-            self.artwork = BitmapFactory.decodeByteArray(encoded, 0, encoded.length);
+            Bitmap decoded = BitmapFactory.decodeByteArray(encoded, 0, encoded.length);
+            self.artwork = decoded == null ? placeholder : decoded;
         } catch (Throwable t) {
             // A cover that will not decode is not worth failing playback for.
             android.util.Log.w("RustAmp", "could not decode the cover", t);
-            self.artwork = null;
+            self.artwork = placeholder;
+        }
+    }
+
+    /**
+     * RustAmp's icon, drawn by Rust and kept for every track with no cover.
+     *
+     * <p>Sent as packed ARGB rather than an encoded image: it is what {@link
+     * Bitmap#createBitmap(int[], int, int, Bitmap.Config)} takes, so nothing
+     * has to encode a PNG on one side and decode it on the other.
+     *
+     * <p>Why there is a placeholder at all: a car keeps the last bitmap it was
+     * given when the new metadata leaves the art key out, so the previous
+     * album's cover lingers over a track that has none. Always publishing a
+     * picture gives the car something to swap in.
+     */
+    public static void setPlaceholderArt(int[] argb, int size) {
+        if (argb == null || size <= 0 || argb.length < size * size) {
+            return;
+        }
+        try {
+            placeholder = Bitmap.createBitmap(argb, size, size, Bitmap.Config.ARGB_8888);
+        } catch (Throwable t) {
+            android.util.Log.w("RustAmp", "could not build the placeholder cover", t);
+            return;
+        }
+        // A track may already be playing with nothing shown for it: the
+        // service is attached before the first cover is read, so the very
+        // first track would otherwise miss the placeholder it asked for.
+        PlayerService self = instance;
+        if (self != null && self.artwork == null) {
+            self.artwork = placeholder;
         }
     }
 
@@ -549,7 +611,7 @@ public class PlayerService extends MediaBrowserService {
         if (session == null) {
             return;
         }
-        session.setPlaybackState(withShuffleAction(new PlaybackState.Builder()
+        session.setPlaybackState(withCustomActions(new PlaybackState.Builder()
                 .setActions(TRANSPORT_ACTIONS)
                 .setState(
                         playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
@@ -573,6 +635,37 @@ public class PlayerService extends MediaBrowserService {
 
         getSystemService(NotificationManager.class)
                 .notify(NOTIFICATION_ID, buildNotification());
+    }
+
+    /**
+     * The buttons the car draws beside the transport, in the order they are
+     * added: shuffle, then "keep this one".
+     *
+     * <p>Both are custom actions because the framework session has neither —
+     * no shuffle mode, and no notion of a playlist you add to. A head unit
+     * shows only the first few, so the order is the priority.
+     */
+    private PlaybackState.Builder withCustomActions(PlaybackState.Builder state) {
+        return withCollectAction(withShuffleAction(state));
+    }
+
+    /**
+     * Add the "put this track in a collection" button, labelled with where
+     * the track would go so the driver can read it without looking twice.
+     */
+    private PlaybackState.Builder withCollectAction(PlaybackState.Builder state) {
+        int icon = drawable("ic_collect");
+        if (icon == 0) {
+            android.util.Log.w("RustAmp", "no collect icon; the car gets no add button");
+            return state;
+        }
+        // Nothing chosen yet still gets a button: pressing it starts a
+        // collection rather than refusing, which is the only sensible answer
+        // to "keep this one" from someone who is driving.
+        String name = collection == null ? "Favourites" : collection;
+        return state.addCustomAction(new PlaybackState.CustomAction.Builder(
+                        COLLECT, "Add to " + name, icon)
+                .build());
     }
 
     /**

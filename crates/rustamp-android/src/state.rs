@@ -41,6 +41,11 @@ pub struct Saved {
     /// Ten bands, but stored as a list so a build with a different number of
     /// them still reads the file instead of refusing it.
     pub eq_bands_db: Vec<f32>,
+    /// The collection "add this track" drops tracks into, by name.
+    ///
+    /// The name, not a path: the collection itself lives with the music, and
+    /// which one is being filled is a property of this phone.
+    pub collect_into: Option<String>,
 }
 
 impl Default for Saved {
@@ -56,6 +61,7 @@ impl Default for Saved {
             eq_enabled: false,
             eq_preamp_db: 0.0,
             eq_bands_db: vec![0.0; BAND_COUNT],
+            collect_into: None,
         }
     }
 }

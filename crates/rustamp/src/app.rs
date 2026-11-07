@@ -1148,6 +1148,15 @@ impl App {
             Action::NewPlaylist => self.set_playlist(Playlist::new("Default"), false),
             Action::LoadPlaylist => self.pick_playlist(),
             Action::SavePlaylist => self.save_playlist_as(),
+            Action::SelectCollection(name) => {
+                self.config.collect_into = Some(name.clone());
+                self.set_status(format!("Collecting into {name}"));
+            }
+            Action::NewCollection => self.new_collection(),
+            Action::CollectPlaying => self.collect_playing(),
+            Action::CollectSelection => self.collect_selection(),
+            Action::LoadCollection(name) => self.load_collection(&name),
+            Action::ChooseCollectionsFolder => self.pick_collections_folder(),
             Action::RemoveSelected => {
                 let mut indices: Vec<usize> = self.selection.iter().copied().collect();
                 indices.sort_unstable();
@@ -1340,6 +1349,151 @@ impl App {
             Ok(()) => self.set_status(format!("Saved {}", path.display())),
             Err(e) => self.set_status(format!("Could not save playlist: {e}")),
         }
+    }
+
+    /// Where this machine keeps its collections.
+    ///
+    /// The default sits inside the music library rather than in the config
+    /// directory, because that is the folder people already copy between a
+    /// computer and a phone - see [`rustamp_library::collection`]. With no
+    /// media folder configured there is nothing to sit beside, so they go
+    /// where the old saved playlists go.
+    fn collections_dir(&self) -> PathBuf {
+        if let Some(dir) = &self.config.collections_dir {
+            return dir.clone();
+        }
+        match self.config.media_folders.first() {
+            Some(root) => rustamp_library::collection::dir_in(root),
+            None => self.paths.playlists_dir(),
+        }
+    }
+
+    /// Name a collection and start adding to it.
+    ///
+    /// A save dialog rather than a text box: the skin has no text field, and
+    /// this way the folder is visible, existing collections are listed, and
+    /// the usual "that name is taken" handling is the system's problem.
+    fn new_collection(&mut self) {
+        let dir = self.collections_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("New collection")
+            .set_directory(&dir)
+            .set_file_name(format!(
+                "Favourites.{}",
+                rustamp_library::collection::EXTENSION
+            ))
+            .add_filter("M3U playlist", &["m3u8", "m3u"])
+            .save_file()
+        else {
+            return;
+        };
+        let Some(name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            return;
+        };
+        // Saved somewhere else entirely? Then that is where collections live
+        // from now on, rather than silently writing to the old folder.
+        if let Some(parent) = path.parent() {
+            if parent != dir {
+                self.config.collections_dir = Some(parent.to_path_buf());
+            }
+        }
+        match rustamp_library::collection::create(&self.collections_dir(), &name) {
+            Ok(_) => {
+                self.config.collect_into = Some(name.clone());
+                self.set_status(format!("Collecting into {name}"));
+            }
+            Err(e) => self.set_status(format!("Could not create the collection: {e}")),
+        }
+    }
+
+    /// Add the track that is playing to the chosen collection.
+    fn collect_playing(&mut self) {
+        let Some(track) = self
+            .queue
+            .current()
+            .and_then(|i| self.playlist.tracks.get(i))
+            .cloned()
+        else {
+            self.set_status("Nothing is playing".to_string());
+            return;
+        };
+        self.collect(&[track]);
+    }
+
+    /// Add the selected playlist rows to the chosen collection.
+    fn collect_selection(&mut self) {
+        let mut indices: Vec<usize> = self.selection.iter().copied().collect();
+        indices.sort_unstable();
+        let tracks: Vec<Track> = indices
+            .iter()
+            .filter_map(|i| self.playlist.tracks.get(*i).cloned())
+            .collect();
+        if tracks.is_empty() {
+            self.set_status("Nothing selected".to_string());
+            return;
+        }
+        self.collect(&tracks);
+    }
+
+    /// The shared half of the two above: add, count, and say what happened.
+    fn collect(&mut self, tracks: &[Track]) {
+        let Some(name) = self.config.collect_into.clone() else {
+            self.set_status("Choose a collection first".to_string());
+            return;
+        };
+        let dir = self.collections_dir();
+        let mut added = 0usize;
+        let mut already = 0usize;
+        for track in tracks {
+            match rustamp_library::collection::add(&dir, &name, track) {
+                Ok(rustamp_library::Added::AlreadyThere) => already += 1,
+                Ok(_) => added += 1,
+                Err(e) => {
+                    self.set_status(format!("Could not add to {name}: {e}"));
+                    return;
+                }
+            }
+        }
+        self.set_status(match (added, already) {
+            (0, _) => format!("Already in {name}"),
+            (1, 0) => match tracks.first().map(|t| t.display_title()) {
+                Some(title) => format!("Added {title} to {name}"),
+                None => format!("Added to {name}"),
+            },
+            (n, 0) => format!("Added {n} tracks to {name}"),
+            (n, skipped) => format!("Added {n} to {name}, {skipped} already there"),
+        });
+    }
+
+    /// Open a collection in the playlist, the way Load playlist does.
+    fn load_collection(&mut self, name: &str) {
+        let dir = self.collections_dir();
+        match rustamp_library::collection::load(&dir, name) {
+            Ok(list) if list.is_empty() => {
+                self.set_status(format!("{name} is empty"));
+            }
+            Ok(list) => {
+                let count = list.len();
+                self.set_playlist(list, false);
+                self.set_status(format!("Opened {name} ({count} tracks)"));
+            }
+            Err(e) => self.set_status(format!("Could not open {name}: {e}")),
+        }
+    }
+
+    /// Point collections at a folder - the music library, for a setup where
+    /// the same folder reaches the phone.
+    fn pick_collections_folder(&mut self) {
+        let Some(dir) = rfd::FileDialog::new()
+            .set_title("Where should collections be kept?")
+            .set_directory(self.collections_dir())
+            .pick_folder()
+        else {
+            return;
+        };
+        self.set_status(format!("Collections: {}", dir.display()));
+        self.config.collections_dir = Some(dir);
     }
 
     fn push_decode_options(&self) {
@@ -1698,12 +1852,69 @@ impl App {
                 Item::separator(),
                 Item::new("File info...", Action::FileInfo).enabled(!self.playlist.is_empty()),
             ],
-            MenuId::PlaylistList => vec![
-                Item::new("New playlist", Action::NewPlaylist),
-                Item::new("Load playlist...", Action::LoadPlaylist),
-                Item::new("Save playlist...", Action::SavePlaylist)
-                    .enabled(!self.playlist.is_empty()),
-            ],
+            MenuId::PlaylistList => {
+                let collecting = self.config.collect_into.clone();
+                let playing = self
+                    .queue
+                    .current()
+                    .and_then(|i| self.playlist.tracks.get(i))
+                    .is_some();
+                vec![
+                    Item::new("New playlist", Action::NewPlaylist),
+                    Item::new("Load playlist...", Action::LoadPlaylist),
+                    Item::new("Save playlist...", Action::SavePlaylist)
+                        .enabled(!self.playlist.is_empty()),
+                    Item::separator(),
+                    // The label carries the target, so you can see where a
+                    // track is about to go without opening the submenu.
+                    Item::submenu(
+                        match &collecting {
+                            Some(name) => format!("Collect into {name}"),
+                            None => "Collect into...".to_string(),
+                        },
+                        MenuId::CollectInto,
+                    ),
+                    Item::new("Add playing track", Action::CollectPlaying)
+                        .enabled(collecting.is_some() && playing),
+                    Item::new("Add selected tracks", Action::CollectSelection)
+                        .enabled(collecting.is_some() && !self.selection.is_empty()),
+                    Item::separator(),
+                    Item::submenu("Open collection", MenuId::CollectionsLoad),
+                ]
+            }
+            MenuId::CollectInto => {
+                let dir = self.collections_dir();
+                let chosen = self.config.collect_into.clone();
+                let mut items: Vec<Item> = rustamp_library::collection::names(&dir)
+                    .into_iter()
+                    .map(|name| {
+                        let checked = chosen.as_deref() == Some(name.as_str());
+                        Item::new(name.clone(), Action::SelectCollection(name)).checked(checked)
+                    })
+                    .collect();
+                if items.is_empty() {
+                    items.push(Item::heading("No collections yet"));
+                }
+                items.push(Item::separator());
+                items.push(Item::new("New collection...", Action::NewCollection));
+                items.push(Item::new(
+                    "Collections folder...",
+                    Action::ChooseCollectionsFolder,
+                ));
+                items
+            }
+            MenuId::CollectionsLoad => {
+                let dir = self.collections_dir();
+                let items: Vec<Item> = rustamp_library::collection::names(&dir)
+                    .into_iter()
+                    .map(|name| Item::new(name.clone(), Action::LoadCollection(name)))
+                    .collect();
+                if items.is_empty() {
+                    vec![Item::heading("No collections yet")]
+                } else {
+                    items
+                }
+            }
         };
         Menu::new(id, items)
     }
@@ -2706,6 +2917,20 @@ impl App {
                 if self.modifiers.control_key() && self.modifiers.shift_key() =>
             {
                 self.toggle_vis_window(event_loop)
+            }
+            // Add to the chosen collection. Not a Winamp binding - Winamp had
+            // no collections - so it takes a modifier rather than one of the
+            // plain letters that row of transport keys owns. From the
+            // playlist it adds the selected rows, anywhere else the track
+            // that is playing, which is the same rule File Info follows.
+            Key::Character("a") | Key::Character("A")
+                if self.modifiers.control_key() && self.modifiers.shift_key() =>
+            {
+                if self.focused == Some(Which::Playlist) && !self.selection.is_empty() {
+                    self.collect_selection()
+                } else {
+                    self.collect_playing()
+                }
             }
             // Winamp's File Info shortcut. From the playlist it describes the
             // selected row; anywhere else, the current track.

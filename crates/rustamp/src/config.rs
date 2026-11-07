@@ -310,6 +310,19 @@ pub struct Config {
     /// system locations instead.
     pub midi_soundfont: Option<PathBuf>,
     pub media_folders: Vec<PathBuf>,
+    /// Where collections — the named playlists you drop single tracks into —
+    /// are kept.
+    ///
+    /// `None` puts them in a `Playlists` folder inside the first media
+    /// folder, which is what makes them shared: the music library is the
+    /// thing that already exists on the phone as well, so a collection saved
+    /// beside it travels with it. With no media folder to go on they fall
+    /// back to the config directory, where they are at least kept.
+    #[serde(default)]
+    pub collections_dir: Option<PathBuf>,
+    /// The collection "Add playing track" drops tracks into, by name.
+    #[serde(default)]
+    pub collect_into: Option<String>,
 }
 
 impl Default for Config {
@@ -341,6 +354,8 @@ impl Default for Config {
             output_device: None,
             midi_soundfont: None,
             media_folders: Vec::new(),
+            collections_dir: None,
+            collect_into: None,
         }
     }
 }

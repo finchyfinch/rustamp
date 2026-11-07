@@ -41,6 +41,10 @@ pub enum MenuId {
     PlaylistSelect,
     PlaylistMisc,
     PlaylistList,
+    /// Which collection "Add playing track" drops tracks into.
+    CollectInto,
+    /// A saved collection to open in the playlist.
+    CollectionsLoad,
     EqPresets,
 }
 
@@ -87,6 +91,18 @@ pub enum Action {
     NewPlaylist,
     LoadPlaylist,
     SavePlaylist,
+    /// Make this collection the one tracks are added to.
+    SelectCollection(String),
+    /// Name a new collection and start adding to it.
+    NewCollection,
+    /// Add the playing track to the chosen collection.
+    CollectPlaying,
+    /// Add the selected playlist rows to the chosen collection.
+    CollectSelection,
+    /// Open a collection in the playlist.
+    LoadCollection(String),
+    /// Choose where collections are kept, so they can sit with the music.
+    ChooseCollectionsFolder,
     RemoveSelected,
     RemoveAll,
     CropToSelection,
@@ -191,6 +207,9 @@ impl Menu {
                 | MenuId::PlaylistSelect
                 | MenuId::PlaylistMisc
                 | MenuId::PlaylistList
+                // Submenus of the list menu, so they follow it upwards.
+                | MenuId::CollectInto
+                | MenuId::CollectionsLoad
         )
     }
 

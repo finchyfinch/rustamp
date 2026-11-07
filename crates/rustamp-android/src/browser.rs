@@ -24,6 +24,9 @@ pub enum Kind {
     Parent,
     Dir,
     Audio,
+    /// A saved collection - an M3U next to the music rather than a track.
+    /// Tapping it plays the whole list.
+    Collection,
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +46,10 @@ pub enum Activate {
     Navigated,
     /// A track to hand to the engine.
     Play(PathBuf),
+    /// A playlist file to play. The path, not a name: a `.m3u` anywhere in
+    /// the library is a row, and only the ones in `Playlists` could be found
+    /// by name.
+    PlayCollection(PathBuf),
     Nothing,
 }
 
@@ -68,6 +75,21 @@ const PLAY_PREFIX: &str = "rustamp:play:";
 /// "Play everything under this folder, shuffled."
 const SHUFFLE_PREFIX: &str = "rustamp:shuffle:";
 
+/// The browsable row that lists the collections.
+///
+/// A sibling of [`ALL_MUSIC_ID`] at the root, so Android Auto turns it into
+/// a tab, for the same reason: a playable child of the root is thrown away.
+pub const LISTS_ID: &str = "rustamp:lists";
+
+/// One collection's own row, holding what can be done with it.
+const LIST_PREFIX: &str = "rustamp:list:";
+
+/// "Play this collection."
+const PLAY_LIST_PREFIX: &str = "rustamp:playlist:";
+
+/// "Add tracks to this collection from now on."
+const COLLECT_PREFIX: &str = "rustamp:collect:";
+
 /// What a media id from the car means.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Chosen {
@@ -78,6 +100,14 @@ pub enum Chosen {
     Folder { dir: PathBuf, shuffle: bool },
     /// One track.
     Track(PathBuf),
+    /// The virtual folder listing the collections.
+    Lists,
+    /// One collection's virtual folder, holding what can be done with it.
+    List(String),
+    /// Play a collection, in its saved order.
+    PlayList(String),
+    /// Make a collection the one tracks are added to.
+    CollectInto(String),
     /// An id that points outside the music root, or one we did not write.
     /// The service is exported, so this is not a theoretical case.
     Nothing,
@@ -94,6 +124,23 @@ pub fn parse_media_id(root: &Path, id: &str) -> Chosen {
     }
     if id == ALL_MUSIC_ID {
         return Chosen::AllMusic;
+    }
+    if id == LISTS_ID {
+        return Chosen::Lists;
+    }
+    // A collection is named, not pathed, so there is no root to check it
+    // against - but the name still becomes a filename, and the car is not
+    // the only thing that can call this. Sanitising here is what stops an
+    // id of `rustamp:collect:../../etc/passwd` from meaning anything.
+    for (prefix, make) in [
+        (LIST_PREFIX, Chosen::List as fn(String) -> Chosen),
+        (PLAY_LIST_PREFIX, Chosen::PlayList),
+        (COLLECT_PREFIX, Chosen::CollectInto),
+    ] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            let name = rustamp_library::collection::sanitize(rest);
+            return make(name);
+        }
     }
     for (prefix, shuffle) in [(SHUFFLE_PREFIX, true), (PLAY_PREFIX, false)] {
         if let Some(rest) = id.strip_prefix(prefix) {
@@ -139,10 +186,55 @@ pub fn browse_lines(root: &Path, id: &str) -> Vec<String> {
             ]
         }
         Chosen::Folder { dir, .. } => folder_lines(root, &dir),
-        // A track has no children, and nothing should be asking for them.
-        Chosen::Track(_) | Chosen::Nothing => Vec::new(),
+        Chosen::Lists => lists_lines(root),
+        Chosen::List(name) => {
+            if name.contains('|') {
+                return Vec::new();
+            }
+            vec![
+                format!("P|{PLAY_LIST_PREFIX}{name}|Play {name}"),
+                format!("P|{COLLECT_PREFIX}{name}|Add tracks to {name}"),
+            ]
+        }
+        // Commands and tracks have no children, and nothing should ask.
+        Chosen::Track(_)
+        | Chosen::PlayList(_)
+        | Chosen::CollectInto(_)
+        | Chosen::Nothing => Vec::new(),
     }
 }
+
+/// The collections, one browsable row each.
+///
+/// Browsable rather than playable so that each can offer both of the things
+/// you might want: play it, or start filling it. A head unit given a row
+/// that is both decides for itself what a tap means.
+fn lists_lines(root: &Path) -> Vec<String> {
+    let dir = rustamp_library::collection::dir_in(root);
+    let names = rustamp_library::collection::names(&dir);
+    if names.is_empty() {
+        // Not an empty list: the car would say "no items" and leave no way
+        // to start one, which is exactly what a driver wants to do.
+        return vec![format!(
+            "P|{COLLECT_PREFIX}{DEFAULT_LIST}|Start a {DEFAULT_LIST} list"
+        )];
+    }
+    names
+        .into_iter()
+        .filter(|name| {
+            if name.contains('|') {
+                log::warn!("skipping the collection {name}: a '|' would break the encoding");
+                return false;
+            }
+            true
+        })
+        .map(|name| format!("B|{LIST_PREFIX}{name}|{name}"))
+        .collect()
+}
+
+/// The collection offered when there are none yet. Must match the player's
+/// own default, or the car would offer to start one and then fill another.
+const DEFAULT_LIST: &str = "Favourites";
 
 /// One folder's rows: what to do with the folder itself, then what is in it.
 fn folder_lines(root: &Path, dir: &Path) -> Vec<String> {
@@ -160,6 +252,7 @@ fn folder_lines(root: &Path, dir: &Path) -> Vec<String> {
     let cwd = browser.cwd().to_string_lossy().into_owned();
     if browser.cwd() == root {
         lines.push(format!("B|{ALL_MUSIC_ID}|All music"));
+        lines.push(format!("B|{LISTS_ID}|Playlists"));
     } else if cwd.contains('|') {
         log::warn!("skipping the play-all rows for {cwd}: a '|' would break the encoding");
     } else {
@@ -173,6 +266,16 @@ fn folder_lines(root: &Path, dir: &Path) -> Vec<String> {
             .iter()
             // The car draws its own "up", so a ".." row would be a second one.
             .filter(|e| e.kind != Kind::Parent)
+            // A collection reaches the car through its own tab, where it can
+            // offer both playing and collecting. The folder they live in
+            // would be a second way in that holds no music at all, and the
+            // files in it are not something to browse past on the road.
+            .filter(|e| {
+                !(e.kind == Kind::Collection
+                    || (e.kind == Kind::Dir
+                        && browser.cwd() == root
+                        && e.label == rustamp_library::collection::DIR_NAME))
+            })
             .filter_map(|e| {
                 let path = e.path.to_string_lossy();
                 // The encoding is pipe-separated and the path has to survive
@@ -433,6 +536,16 @@ impl Browser {
                     .map(|e| e.to_ascii_uppercase())
                     .unwrap_or_default();
                 files.push(Entry { kind: Kind::Audio, path, label: name, detail });
+            } else if rustamp_library::is_playlist_path(&path) {
+                // Collections live in a folder of their own, so this only
+                // shows up where someone went looking for them - but a
+                // playlist dropped anywhere in the library works the same.
+                files.push(Entry {
+                    kind: Kind::Collection,
+                    path,
+                    label: name,
+                    detail: "LIST".into(),
+                });
             }
         }
 
@@ -464,6 +577,10 @@ impl Browser {
             Kind::Audio => {
                 self.selected = Some(index);
                 Activate::Play(entry.path)
+            }
+            Kind::Collection => {
+                self.selected = Some(index);
+                Activate::PlayCollection(entry.path)
             }
         }
     }
@@ -768,6 +885,111 @@ mod tests {
         assert!(
             !lines.iter().skip(1).any(|l| l.starts_with("P|rustamp:")),
             "no loose command rows at the root: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_root_offers_the_collections_as_a_tab_of_their_own() {
+        let root = fixture("lists-tab");
+        let lines = browse_lines(&root, "");
+        assert_eq!(lines[1], format!("B|{LISTS_ID}|Playlists"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_folder_the_collections_live_in_is_not_a_second_way_in() {
+        // It holds no music, so browsing into it from the root would be a
+        // dead end sitting next to the tab that actually works.
+        let root = fixture("lists-folder");
+        let dir = rustamp_library::collection::dir_in(&root);
+        let track = rustamp_library::Track::from_path(root.join("b-track.mp3"));
+        rustamp_library::collection::add(&dir, "Road trip", &track).unwrap();
+
+        let lines = browse_lines(&root, "");
+        assert!(
+            !lines.iter().any(|l| l.ends_with("|Playlists") && l.starts_with("B|/")),
+            "the real folder should not be listed as well: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l == &format!("B|{LISTS_ID}|Playlists")),
+            "the tab itself must still be there: {lines:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_collection_offers_both_playing_it_and_filling_it() {
+        let root = fixture("lists-rows");
+        let dir = rustamp_library::collection::dir_in(&root);
+        let track = rustamp_library::Track::from_path(root.join("b-track.mp3"));
+        rustamp_library::collection::add(&dir, "Road trip", &track).unwrap();
+
+        assert_eq!(
+            browse_lines(&root, LISTS_ID),
+            [format!("B|{LIST_PREFIX}Road trip|Road trip")]
+        );
+        assert_eq!(
+            browse_lines(&root, &format!("{LIST_PREFIX}Road trip")),
+            [
+                format!("P|{PLAY_LIST_PREFIX}Road trip|Play Road trip"),
+                format!("P|{COLLECT_PREFIX}Road trip|Add tracks to Road trip"),
+            ]
+        );
+        assert_eq!(
+            parse_media_id(&root, &format!("{PLAY_LIST_PREFIX}Road trip")),
+            Chosen::PlayList("Road trip".into())
+        );
+        assert_eq!(
+            parse_media_id(&root, &format!("{COLLECT_PREFIX}Road trip")),
+            Chosen::CollectInto("Road trip".into())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn with_no_collections_the_car_is_offered_a_way_to_start_one() {
+        // An empty browsable node reads as "No items" in the car, which
+        // would leave a driver who wants to keep a track with nowhere to go.
+        let root = fixture("lists-empty");
+        assert_eq!(
+            browse_lines(&root, LISTS_ID),
+            [format!("P|{COLLECT_PREFIX}Favourites|Start a Favourites list")]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_collection_name_from_the_car_cannot_climb_out_of_its_folder() {
+        // The service is exported, so the name in a media id is no more
+        // trustworthy than a path in one.
+        let root = fixture("lists-escape");
+        assert_eq!(
+            parse_media_id(&root, "rustamp:collect:../../etc/passwd"),
+            Chosen::CollectInto("..-..-etc-passwd".into()),
+            "separators are flattened, so it stays one filename"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_playlist_file_is_a_row_that_plays_the_whole_list() {
+        let root = fixture("list-row");
+        let dir = rustamp_library::collection::dir_in(&root);
+        let track = rustamp_library::Track::from_path(root.join("b-track.mp3"));
+        rustamp_library::collection::add(&dir, "Road trip", &track).unwrap();
+
+        let mut b = Browser::at(&root, &dir);
+        let row = b
+            .entries()
+            .iter()
+            .position(|e| e.kind == Kind::Collection)
+            .expect("the collection should be listed");
+        assert_eq!(b.entries()[row].detail, "LIST");
+        assert_eq!(
+            b.activate(row),
+            Activate::PlayCollection(rustamp_library::collection::path_of(&dir, "Road trip")),
+            "the path, so a playlist outside the Playlists folder plays too"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

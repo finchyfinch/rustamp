@@ -46,6 +46,43 @@ impl PlaylistFormat {
     }
 }
 
+/// `target` expressed as a path relative to `base`, climbing out with `..`.
+///
+/// `None` when the two have nothing to share but the root - a playlist on
+/// `C:` and a track on `D:`, or a relative path next to an absolute one. An
+/// absolute path is the honest answer there; a chain of `..` reaching back up
+/// to the drive letter would be worse than useless.
+fn relative_within(base: &Path, target: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    let mut common = 0usize;
+    let base_parts: Vec<Component> = base.components().collect();
+    let target_parts: Vec<Component> = target.components().collect();
+    while common < base_parts.len()
+        && common < target_parts.len()
+        && base_parts[common] == target_parts[common]
+    {
+        common += 1;
+    }
+    // The root or drive letter alone is not a useful ancestor, and on a
+    // relative path there is no root to match at all.
+    let shared_a_folder = base_parts[..common]
+        .iter()
+        .any(|c| matches!(c, Component::Normal(_)));
+    if !shared_a_folder {
+        return None;
+    }
+    // Anything in `base` past the shared part is a level to climb out of.
+    let mut rel = PathBuf::new();
+    for _ in common..base_parts.len() {
+        rel.push("..");
+    }
+    for part in &target_parts[common..] {
+        rel.push(part.as_os_str());
+    }
+    (!rel.as_os_str().is_empty()).then_some(rel)
+}
+
 /// True if `path` looks like a playlist rather than an audio file.
 pub fn is_playlist_path(path: &Path) -> bool {
     matches!(
@@ -184,10 +221,18 @@ impl Playlist {
     /// a playlist saved next to its music stays valid if the folder moves.
     pub fn to_string_in(&self, format: PlaylistFormat, base: Option<&Path>) -> String {
         let path_of = |t: &Track| -> String {
-            let rel = base
-                .and_then(|b| t.path.strip_prefix(b).ok())
-                .unwrap_or(&t.path);
-            rel.to_string_lossy().replace('\\', "/")
+            // A track below the playlist's own folder needs no help.
+            if let Some(rel) = base.and_then(|b| t.path.strip_prefix(b).ok()) {
+                return rel.to_string_lossy().replace('\\', "/");
+            }
+            // Otherwise climb out and come back down, where that makes sense:
+            // a playlist in `Music/Playlists` referring to `Music/ACDC/...`
+            // is the ordinary case, and `../ACDC/...` is what makes the file
+            // mean the same thing on another machine.
+            if let Some(rel) = base.and_then(|b| relative_within(b, &t.path)) {
+                return rel.to_string_lossy().replace('\\', "/");
+            }
+            t.path.to_string_lossy().replace('\\', "/")
         };
         match format {
             PlaylistFormat::M3u => {
@@ -250,7 +295,39 @@ fn resolve(entry: &str, base: &Path) -> Option<PathBuf> {
         return None;
     }
     let p = PathBuf::from(entry.replace('\\', std::path::MAIN_SEPARATOR_STR));
-    Some(if p.is_absolute() { p } else { base.join(p) })
+    Some(if p.is_absolute() {
+        p
+    } else {
+        tidy(&base.join(p))
+    })
+}
+
+/// Fold away the `.` and `..` an entry climbed out with.
+///
+/// Done on the text rather than by asking the filesystem, because a playlist
+/// may well name a file that is not on this machine - and because the result
+/// has to be comparable: `Playlists/../ACDC/x.mp3` and `ACDC/x.mp3` are the
+/// same track, and a collection that could not see that would add it twice.
+///
+/// A `..` with nothing above it is kept, since dropping it would change which
+/// file is meant.
+fn tidy(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let mut out: Vec<Component> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => match out.last() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                _ => out.push(part),
+            },
+            other => out.push(other),
+        }
+    }
+    out.iter().collect()
 }
 
 fn parse(text: &str, format: PlaylistFormat, base: &Path, name: String) -> Playlist {

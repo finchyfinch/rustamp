@@ -269,8 +269,10 @@ pub fn compose(skin: &Skin, stack: Stack, now: &Snapshot) -> Canvas {
     };
     let pl_view = PlaylistView {
         active: true,
-        // Add and Rem do something here; Select, Misc and List do not.
-        menu_buttons: false,
+        // All five do something now: Add and Rem work the queue, List finds
+        // what is playing, and Select and Misc are the collection - choose
+        // one, then add the playing track to it.
+        menu_buttons: true,
         name: now.list_title.clone(),
         rows: now.rows.clone(),
         scroll: now.scroll,
@@ -570,46 +572,55 @@ mod tests {
     }
 
     #[test]
-    fn the_phone_paints_out_the_playlist_buttons_it_cannot_use() {
+    fn every_playlist_button_the_phone_draws_is_one_that_works() {
         use rustamp_ui::view::PlaylistView;
 
         let skin = Skin::from_archive(BUILTIN_SKIN, "base-2.91".into()).unwrap();
         let stack = stack_for(1080, 2400, Insets::NONE);
         let layout = stack.playlist;
 
-        let render = |menu_buttons: bool| {
+        // What `compose` draws, against the same window with the two menu
+        // buttons painted over - which is what the phone used to do, before
+        // Select and Misc became "choose a collection" and "add this track".
+        let painted_out = {
             let view = PlaylistView {
                 active: true,
-                menu_buttons,
+                menu_buttons: false,
                 ..Default::default()
             };
             let mut canvas = rustamp_ui::canvas::Canvas::new(layout.width, layout.height);
             rustamp_ui::draw::playlist_window(&mut canvas, &skin, layout, &view);
             canvas
         };
-        let shown = render(true);
-        let hidden = render(false);
+        let phone = {
+            let canvas = compose(&skin, stack, &Snapshot::default());
+            // The playlist sits below the two windows in the composed stack.
+            let mut only_playlist =
+                rustamp_ui::canvas::Canvas::new(layout.width, layout.height);
+            for y in 0..layout.height {
+                for x in 0..layout.width {
+                    let px = canvas.pixel(x, y + WINDOW_H * 2);
+                    only_playlist.pixels[(y * layout.width + x) as usize] = px;
+                }
+            }
+            only_playlist
+        };
 
         let differs = |rect: rustamp_ui::canvas::Rect| {
             (0..rect.h as i32).any(|dy| {
                 (0..rect.w as i32).any(|dx| {
                     let (x, y) = ((rect.x + dx) as u32, (rect.y + dy) as u32);
-                    shown.pixel(x, y) != hidden.pixel(x, y)
+                    phone.pixel(x, y) != painted_out.pixel(x, y)
                 })
             })
         };
 
-        // The three that do nothing on a phone are painted over...
         for (name, rect) in [("select", layout.btn_select()), ("misc", layout.btn_misc())] {
-            assert!(differs(rect), "{name} should be painted out");
-        }
-        // ...and the ones that work are left exactly as they were.
-        for (name, rect) in [
-            ("add", layout.btn_add()),
-            ("remove", layout.btn_remove()),
-            ("list", layout.btn_list()),
-        ] {
-            assert!(!differs(rect), "{name} must still be visible");
+            assert!(
+                differs(rect),
+                "{name} does something now, so the phone must draw it rather \
+                 than paint over it"
+            );
         }
     }
 
@@ -1234,6 +1245,28 @@ mod android {
                         p.say("queue cleared");
                     });
                 }
+                // SEL and MISC are Winamp's "select rows" and "sort, file
+                // info" menus, neither of which a browser with no selection
+                // and no tag editor can offer - they were painted over as
+                // controls that would have done nothing. Collections give
+                // them both something real, and they are the two buttons
+                // nearest the list they act on.
+                //
+                // SEL chooses where tracks are collected, and is also how a
+                // collection is created: the dialog takes a new name as
+                // readily as an existing one.
+                Target::Playlist(Widget::PlSelect) => {
+                    let current = player::with_player(|p| {
+                        p.collect_into.clone().unwrap_or_default()
+                    });
+                    if !platform::prompt_for_collection(&self.app, &current) {
+                        player::with_player(|p| p.say("cannot ask just now"));
+                    }
+                }
+                // MISC puts the playing track into it.
+                Target::Playlist(Widget::PlMisc) => {
+                    player::with_player(|p| p.collect_playing());
+                }
                 // The five small buttons in the playlist's own bottom bar,
                 // in Winamp's order.
                 Target::Playlist(Widget::PlMiniTransport(i)) => {
@@ -1274,6 +1307,10 @@ mod android {
                                 // folder was queued earlier.
                                 p.clear_queue();
                                 p.play_file(path);
+                                true
+                            }
+                            Some(Activate::PlayCollection(path)) => {
+                                p.play_playlist_file(&path);
                                 true
                             }
                             Some(Activate::Navigated) => {

@@ -28,6 +28,22 @@ public class BrowseTestActivity extends Activity {
 
     private MediaBrowser browser;
 
+    /**
+     * One media id to play, instead of walking the tree.
+     *
+     * <p>{@code adb shell am start -n com.rustamp.spike/.BrowseTestActivity
+     * -e play "rustamp:playlist:Road trip"} - which reaches the parts of the
+     * tree the walk does not, and works with the phone locked, where driving
+     * the head unit by hand does not.
+     */
+    private static final String EXTRA_PLAY = "play";
+
+    /**
+     * One custom action to send, for the buttons the car draws beside the
+     * transport: {@code -e action com.rustamp.spike.COLLECT}.
+     */
+    private static final String EXTRA_ACTION = "action";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -39,7 +55,9 @@ public class BrowseTestActivity extends Activity {
                     @Override
                     public void onConnected() {
                         Log.i(TAG, "connected, root id = " + browser.getRoot());
-                        subscribe(browser.getRoot(), 0);
+                        if (!dispatch()) {
+                            subscribe(browser.getRoot(), 0);
+                        }
                     }
 
                     @Override
@@ -91,6 +109,46 @@ public class BrowseTestActivity extends Activity {
                 Log.e(TAG, "subscribe failed for " + parentId);
             }
         });
+    }
+
+    /**
+     * Carry out what the intent asked for, if it asked for anything.
+     *
+     * @return whether it did, so the caller can fall back to walking the tree
+     */
+    private boolean dispatch() {
+        String play = getIntent().getStringExtra(EXTRA_PLAY);
+        String action = getIntent().getStringExtra(EXTRA_ACTION);
+        if (play == null && action == null) {
+            return false;
+        }
+        MediaController controller = new MediaController(this, browser.getSessionToken());
+        if (play != null) {
+            Log.i(TAG, "playFromMediaId " + play);
+            controller.getTransportControls().playFromMediaId(play, null);
+        }
+        if (action != null) {
+            Log.i(TAG, "sendCustomAction " + action);
+            controller.getTransportControls().sendCustomAction(action, null);
+        }
+        return true;
+    }
+
+    /**
+     * Run again when it is already on top.
+     *
+     * <p>Needs {@code am start --activity-single-top}: without that flag the
+     * launch only brings the existing task forward and the intent is never
+     * delivered anywhere, which looks exactly like the action being dropped
+     * on the floor.
+     */
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (browser != null && browser.isConnected()) {
+            dispatch();
+        }
     }
 
     @Override

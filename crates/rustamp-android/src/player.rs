@@ -18,6 +18,7 @@ use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use rustamp_audio::{Engine, EqSettings, PlaybackState};
+use rustamp_library::Added;
 
 use crate::browser::{self, Browser};
 use crate::platform::{self, Action, Focus};
@@ -37,6 +38,21 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Everything else is written the moment it changes, so this only decides how
 /// much of a track can be lost if the process is killed - a few seconds.
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+
+/// The collection a track goes into when none has been chosen.
+///
+/// Pressing the car's button should keep the track, not start a conversation
+/// about naming. The phone and the desktop can rename or move it afterwards.
+const DEFAULT_COLLECTION: &str = "Favourites";
+
+/// Where collections live on this device: a `Playlists` folder inside the
+/// music library, which is the folder that also exists on the desktop.
+///
+/// `None` only before the music root is known, which on the phone is the
+/// moment before the first browse.
+pub fn collections_dir() -> Option<std::path::PathBuf> {
+    platform::music_root().map(|root| rustamp_library::collection::dir_in(&root))
+}
 
 /// How far down to turn while something else wants to be heard over the top.
 /// A navigation prompt should win comfortably without the music disappearing.
@@ -63,6 +79,10 @@ pub struct Player {
     pub volume: f32,
     pub balance: i32,
     pub eq: EqSettings,
+    /// The collection tracks are added to, by name. The collection itself
+    /// lives with the music - see [`rustamp_library::collection`] - so this
+    /// is only which of them is being filled.
+    pub collect_into: Option<String>,
 
     /// Whether the system has given us audio focus. Asked for before play
     /// and given back on stop, so another player is not talked over.
@@ -93,7 +113,7 @@ pub struct Player {
 
     /// What the MediaSession was last told, so it is only spoken to when it
     /// would hear something different.
-    last_pushed: Option<(bool, String, bool)>,
+    last_pushed: Option<(bool, String, bool, String)>,
     next_state_push: Instant,
     /// The track whose cover the service already holds.
     art_for: Option<PathBuf>,
@@ -132,6 +152,7 @@ impl Player {
             volume,
             balance: 0,
             eq: EqSettings::default(),
+            collect_into: None,
             holds_focus: false,
             paused_by_focus: false,
             ducked: false,
@@ -172,6 +193,7 @@ impl Player {
         self.shuffle = saved.shuffle;
         self.repeat = saved.repeat;
         self.queue_root = saved.queue_root.clone();
+        self.collect_into = saved.collect_into.clone();
 
         // `sanitized` has already dropped a track that is no longer there.
         if let Some(track) = saved.track.clone() {
@@ -258,6 +280,7 @@ impl Player {
             repeat: self.repeat,
             volume: self.volume,
             balance: self.balance,
+            collect_into: self.collect_into.clone(),
             ..Saved::default()
         };
         saved.set_eq(&self.eq);
@@ -654,6 +677,148 @@ impl Player {
     }
 
     /// Say something in the title bar for a few seconds.
+    // ------------------------------------------------------- collections
+
+    /// Add whatever is playing to the chosen collection.
+    ///
+    /// The one thing the car's extra button does, and the same thing MISC
+    /// does on the phone. With nothing chosen yet it starts a collection
+    /// called Favourites rather than refusing: a driver pressing the button
+    /// means "keep this", and asking them to go and name something first
+    /// would be a poor answer at 100km/h.
+    pub fn collect_playing(&mut self) {
+        let Some(path) = self.playing.clone() else {
+            self.say("nothing is playing");
+            return;
+        };
+        let Some(dir) = collections_dir() else {
+            self.say("no music folder");
+            return;
+        };
+        let name = self
+            .collect_into
+            .clone()
+            .unwrap_or_else(|| DEFAULT_COLLECTION.to_string());
+
+        // Tags, so the collection reads as titles rather than filenames in
+        // whatever opens it next - very likely the desktop.
+        let track = rustamp_library::read_metadata(&path);
+        match rustamp_library::collection::add(&dir, &name, &track) {
+            Ok(Added::AlreadyThere) => self.say(format!("already in {name}")),
+            Ok(made) => {
+                self.collect_into = Some(name.clone());
+                self.say(format!("added to {name}"));
+                if made == Added::Created {
+                    self.show_new_collections();
+                }
+            }
+            Err(e) => {
+                log::error!("could not add to {name}: {e}");
+                self.say("could not save");
+            }
+        }
+    }
+
+    /// Make `name` the collection that tracks are added to, creating the
+    /// file so it shows up in the lists straight away.
+    pub fn choose_collection(&mut self, name: &str) {
+        let name = rustamp_library::collection::sanitize(name);
+        let Some(dir) = collections_dir() else {
+            self.say("no music folder");
+            return;
+        };
+        if let Err(e) = rustamp_library::collection::create(&dir, &name) {
+            log::error!("could not create {name}: {e}");
+            self.say("could not save");
+            return;
+        }
+        self.say(format!("collecting into {name}"));
+        self.collect_into = Some(name);
+        self.show_new_collections();
+    }
+
+    /// Re-read the folder on screen when a collection has just appeared in
+    /// it.
+    ///
+    /// The browser reads a directory once and keeps the listing, so a
+    /// collection created while looking at the root - or at the Playlists
+    /// folder itself - would not show up until you navigated away and came
+    /// back. The scroll position is kept, because losing your place in 493
+    /// folders to acknowledge a new file would be a poor trade.
+    fn show_new_collections(&mut self) {
+        let Some(dir) = collections_dir() else { return };
+        let Some(browser) = self.browser.as_mut() else { return };
+        if browser.cwd() != dir && Some(browser.cwd()) != dir.parent() {
+            return;
+        }
+        let scroll = browser.scroll;
+        browser.refresh();
+        browser.scroll = scroll.min(browser.entries().len().saturating_sub(1));
+    }
+
+    /// Play the collection called `name`, from where collections are kept.
+    pub fn play_collection(&mut self, name: &str) {
+        let Some(dir) = collections_dir() else {
+            self.say("no music folder");
+            return;
+        };
+        self.play_playlist_file(&rustamp_library::collection::path_of(&dir, name));
+    }
+
+    /// Play a playlist file: its tracks become the queue, in their saved
+    /// order.
+    ///
+    /// Takes a path rather than a name because the browser offers *any*
+    /// `.m3u` in the library as a row, not only the ones in `Playlists` -
+    /// a list that came with an album has every right to be played.
+    pub fn play_playlist_file(&mut self, path: &Path) {
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "playlist".to_string());
+        let list = if path.exists() {
+            match rustamp_library::Playlist::load(path) {
+                Ok(list) => list,
+                Err(e) => {
+                    log::error!("could not open {}: {e}", path.display());
+                    self.say("could not open");
+                    return;
+                }
+            }
+        } else {
+            // A collection chosen but not yet filled, which is not an error.
+            rustamp_library::Playlist::new(name.clone())
+        };
+        // A collection names files that may have been moved or may belong to
+        // the other machine entirely; playing the ones that are here beats
+        // refusing the lot.
+        let tracks: Vec<PathBuf> = list
+            .tracks
+            .iter()
+            .map(|t| t.path.clone())
+            .filter(|p| p.is_file())
+            .collect();
+        if tracks.is_empty() {
+            self.say(format!("{name} is empty"));
+            return;
+        }
+        let missing = list.len() - tracks.len();
+        if missing > 0 {
+            log::warn!("{missing} of {name}'s {} tracks are not here", list.len());
+        }
+        // The browser follows the first track rather than the folder the
+        // list came from, which may hold no music at all and would leave the
+        // window blank.
+        let dir = tracks[0]
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| path.to_path_buf());
+        let count = tracks.len();
+        self.play_tracks(tracks, &dir);
+        self.queue_root = None;
+        self.say(format!("{name}: {count} tracks"));
+    }
+
     pub fn say(&mut self, message: impl Into<String>) {
         let message = message.into();
         log::info!("{message}");
@@ -876,6 +1041,8 @@ impl Player {
                     log::info!("shuffle {on} (from the system)");
                     self.shuffle = on;
                 }
+                // The car's other button: keep this track.
+                Action::Collect => self.collect_playing(),
             }
         }
 
@@ -891,9 +1058,16 @@ impl Player {
                     self.play_file(path);
                 }
                 browser::Chosen::Folder { dir, shuffle } => self.queue_folder(dir, shuffle),
+                browser::Chosen::PlayList(name) => self.play_collection(&name),
+                // Chosen from the car, so there is no keyboard: this picks
+                // an existing collection, or starts the default one.
+                browser::Chosen::CollectInto(name) => self.choose_collection(&name),
                 // Browsable rows are not played, and a refused id is not
                 // acted on at all.
-                browser::Chosen::AllMusic | browser::Chosen::Nothing => {}
+                browser::Chosen::AllMusic
+                | browser::Chosen::Lists
+                | browser::Chosen::List(_)
+                | browser::Chosen::Nothing => {}
             }
         }
 
@@ -943,12 +1117,23 @@ impl Player {
             );
             platform::set_artwork(art.as_deref());
             self.art_for = self.playing.clone();
+            // The cover only reaches the car on the next metadata push, and
+            // the guard below skips one that says nothing new. Two tracks
+            // with the same title - a live and a studio take, the same song
+            // on two compilations - would otherwise keep the first one's
+            // cover until the heartbeat came round.
+            self.last_pushed = None;
         }
 
-        // Shuffle is in here so that toggling it pushes: the car draws its
-        // shuffle button from what the session was last told, and without
-        // this it would wait for the track to change before it moved.
-        let current = (playing, self.title.clone(), self.shuffle);
+        // Shuffle and the collection are in here so that changing either
+        // pushes: the car draws both buttons from what the session was last
+        // told, and without this they would wait for the track to change
+        // before they caught up.
+        let collection = self
+            .collect_into
+            .clone()
+            .unwrap_or_else(|| DEFAULT_COLLECTION.to_string());
+        let current = (playing, self.title.clone(), self.shuffle, collection.clone());
         // The heartbeat is only for the position, which only moves while the
         // track does. A stopped player that kept re-posting its notification
         // every few seconds would be burning battery to say nothing.
@@ -963,6 +1148,7 @@ impl Player {
             self.engine.position().as_millis() as i64,
             self.engine.duration().unwrap_or_default().as_millis() as i64,
             self.shuffle,
+            &collection,
         );
         self.last_pushed = Some(current);
         self.next_state_push = Instant::now() + HEARTBEAT;
