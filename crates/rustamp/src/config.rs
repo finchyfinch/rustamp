@@ -556,6 +556,31 @@ mod tests {
     }
 
     #[test]
+    fn the_collections_folder_can_be_set_by_hand_and_is_optional() {
+        // The key is what makes collections shared rather than tucked away
+        // in the config directory, and it can be written straight into the
+        // file. A name that did not match the field would be swallowed by
+        // `serde(default)` and silently do nothing.
+        let path = temp_file("collections.json");
+        std::fs::write(
+            &path,
+            br#"{"volume": 0.5, "collections_dir": "C:\\Music\\Playlists"}"#,
+        )
+        .unwrap();
+        let c = Config::load(&path);
+        assert_eq!(
+            c.collections_dir,
+            Some(PathBuf::from(r"C:\Music\Playlists"))
+        );
+        assert_eq!(c.collect_into, None);
+
+        // And a file from before either key still loads.
+        let older = temp_file("pre-collections.json");
+        std::fs::write(&older, br#"{"volume": 0.5}"#).unwrap();
+        assert_eq!(Config::load(&older).collections_dir, None);
+    }
+
+    #[test]
     fn a_config_written_before_the_tray_existed_still_gets_one() {
         // Older files have no tray keys at all; the default must be "on"
         // rather than serde's bool default of false.
