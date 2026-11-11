@@ -185,6 +185,8 @@ public class PlayerService extends MediaBrowserService {
     private boolean shuffle;
     /** The collection tracks are added to, so the car's button can name it. */
     private String collection;
+    /** Whether a track has just gone in, so the button can show a tick. */
+    private boolean collected;
     private String title = "RustAmp";
     private String artist = "";
     /**
@@ -440,7 +442,8 @@ public class PlayerService extends MediaBrowserService {
             long posMs,
             long durMs,
             boolean isShuffling,
-            String collectInto) {
+            String collectInto,
+            boolean justCollected) {
         PlayerService self = instance;
         if (self == null) {
             return;
@@ -450,6 +453,7 @@ public class PlayerService extends MediaBrowserService {
         self.artist = trackArtist == null ? "" : trackArtist;
         self.shuffle = isShuffling;
         self.collection = collectInto == null || collectInto.isEmpty() ? null : collectInto;
+        self.collected = justCollected;
         self.publish(posMs, durMs);
     }
 
@@ -654,7 +658,11 @@ public class PlayerService extends MediaBrowserService {
      * the track would go so the driver can read it without looking twice.
      */
     private PlaybackState.Builder withCollectAction(PlaybackState.Builder state) {
-        int icon = drawable("ic_collect");
+        // A tick for a few seconds after a track goes in. The car draws a
+        // custom action as an icon with no label beside it, so swapping the
+        // icon is the only way to tell a driver the press landed - the same
+        // trick the shuffle button uses to show which way it is set.
+        int icon = drawable(collected ? "ic_collect_done" : "ic_collect");
         if (icon == 0) {
             android.util.Log.w("RustAmp", "no collect icon; the car gets no add button");
             return state;
@@ -664,7 +672,9 @@ public class PlayerService extends MediaBrowserService {
         // to "keep this one" from someone who is driving.
         String name = collection == null ? "Favourites" : collection;
         return state.addCustomAction(new PlaybackState.CustomAction.Builder(
-                        COLLECT, "Add to " + name, icon)
+                        COLLECT,
+                        collected ? "Added to " + name : "Add to " + name,
+                        icon)
                 .build());
     }
 

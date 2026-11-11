@@ -1181,9 +1181,10 @@ mod android {
                 Target::Main(Widget::Play) => player::with_player(|p| p.start_or_resume()),
                 Target::Main(Widget::Pause) => player::with_player(|p| p.toggle_pause()),
                 Target::Main(Widget::Stop) => player::with_player(|p| p.stop()),
-                // Next goes through `advance`, so shuffle means the button
-                // picks at random too - not just the end of a track.
-                Target::Main(Widget::Next) => player::with_player(|p| p.advance()),
+                // Next and Previous walk the play order, which under
+                // shuffle is a shuffled order rather than a fresh pick -
+                // so Previous replays the track you just heard.
+                Target::Main(Widget::Next) => player::with_player(|p| p.skip(1)),
                 Target::Main(Widget::Previous) => player::with_player(|p| p.skip(-1)),
                 Target::Main(Widget::Shuffle) => {
                     let on = player::with_player(|p| {
@@ -1275,7 +1276,7 @@ mod android {
                         1 => p.start_or_resume(),
                         2 => p.toggle_pause(),
                         3 => p.stop(),
-                        _ => p.advance(),
+                        _ => p.skip(1),
                     });
                 }
                 // List's drop-up is playlist files, which a phone has none

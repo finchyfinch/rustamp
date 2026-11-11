@@ -401,6 +401,27 @@ mod tests {
     }
 
     #[test]
+    fn previous_under_shuffle_replays_the_track_just_played() {
+        // The thing a shuffled Previous is *for*: "play that one again".
+        // Picking a fresh random track instead - which is what happens
+        // without an order to step back through - makes the button useless.
+        let mut q = queue(12);
+        q.set_shuffle(true);
+
+        let mut heard = Vec::new();
+        for _ in 0..5 {
+            heard.push(q.next(true).expect("a track"));
+        }
+        for expected in heard.iter().rev().skip(1) {
+            assert_eq!(
+                q.previous(),
+                Some(*expected),
+                "Previous should walk back through {heard:?}"
+            );
+        }
+    }
+
+    #[test]
     fn previous_steps_back_and_wraps_at_the_start() {
         let mut q = queue(3);
         q.jump_to(2);

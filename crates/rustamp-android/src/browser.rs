@@ -90,6 +90,13 @@ const PLAY_LIST_PREFIX: &str = "rustamp:playlist:";
 /// "Add tracks to this collection from now on."
 const COLLECT_PREFIX: &str = "rustamp:collect:";
 
+/// "Play this collection, starting at the track at this index."
+///
+/// `rustamp:listat:<name>/<index>`. The name cannot contain a `/` - the
+/// sanitiser turns one into a `-` before it ever becomes a filename - so the
+/// last `/` always separates the two.
+const LIST_AT_PREFIX: &str = "rustamp:listat:";
+
 /// What a media id from the car means.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Chosen {
@@ -106,6 +113,10 @@ pub enum Chosen {
     List(String),
     /// Play a collection, in its saved order.
     PlayList(String),
+    /// Play a collection from the track at this index, so tapping a song in
+    /// the car's listing plays the list from there rather than that one song
+    /// on its own.
+    PlayListAt(String, usize),
     /// Make a collection the one tracks are added to.
     CollectInto(String),
     /// An id that points outside the music root, or one we did not write.
@@ -127,6 +138,19 @@ pub fn parse_media_id(root: &Path, id: &str) -> Chosen {
     }
     if id == LISTS_ID {
         return Chosen::Lists;
+    }
+    if let Some(rest) = id.strip_prefix(LIST_AT_PREFIX) {
+        // The last `/`, because the index is what comes after it and a name
+        // cannot contain one.
+        return match rest.rsplit_once('/') {
+            Some((name, index)) => match index.parse::<usize>() {
+                Ok(index) => {
+                    Chosen::PlayListAt(rustamp_library::collection::sanitize(name), index)
+                }
+                Err(_) => Chosen::Nothing,
+            },
+            None => Chosen::Nothing,
+        };
     }
     // A collection is named, not pathed, so there is no root to check it
     // against - but the name still becomes a filename, and the car is not
@@ -187,21 +211,47 @@ pub fn browse_lines(root: &Path, id: &str) -> Vec<String> {
         }
         Chosen::Folder { dir, .. } => folder_lines(root, &dir),
         Chosen::Lists => lists_lines(root),
-        Chosen::List(name) => {
-            if name.contains('|') {
-                return Vec::new();
-            }
-            vec![
-                format!("P|{PLAY_LIST_PREFIX}{name}|Play {name}"),
-                format!("P|{COLLECT_PREFIX}{name}|Add tracks to {name}"),
-            ]
-        }
+        Chosen::List(name) => list_lines(root, &name),
         // Commands and tracks have no children, and nothing should ask.
         Chosen::Track(_)
         | Chosen::PlayList(_)
+        | Chosen::PlayListAt(..)
         | Chosen::CollectInto(_)
         | Chosen::Nothing => Vec::new(),
     }
+}
+
+/// One collection: what can be done with it, then what is in it.
+///
+/// The songs are listed because a playlist you cannot see the contents of is
+/// hard to trust - you have added to it blind from the car, and the only way
+/// to know what landed there was to play it. Tapping one plays the list from
+/// that song rather than the song alone, which is what picking a track out
+/// of a list means everywhere else.
+fn list_lines(root: &Path, name: &str) -> Vec<String> {
+    if name.contains('|') {
+        return Vec::new();
+    }
+    let mut lines = vec![
+        format!("P|{PLAY_LIST_PREFIX}{name}|Play {name}"),
+        format!("P|{COLLECT_PREFIX}{name}|Add tracks to {name}"),
+    ];
+    let dir = rustamp_library::collection::dir_in(root);
+    let list = match rustamp_library::collection::load(&dir, name) {
+        Ok(list) => list,
+        Err(e) => {
+            log::warn!("could not read the collection {name}: {e}");
+            return lines;
+        }
+    };
+    lines.extend(list.tracks.iter().enumerate().map(|(i, track)| {
+        // The title comes out of the playlist file, so it is whatever was
+        // written there - a `|` in it would split the row into the wrong
+        // pieces. Only the display half can carry one; the id is ours.
+        let title = track.display_title().replace('|', "-");
+        format!("P|{LIST_AT_PREFIX}{name}/{i}|{title}")
+    }));
+    lines
 }
 
 /// The collections, one browsable row each.
@@ -934,7 +984,15 @@ mod tests {
             [
                 format!("P|{PLAY_LIST_PREFIX}Road trip|Play Road trip"),
                 format!("P|{COLLECT_PREFIX}Road trip|Add tracks to Road trip"),
+                // What is actually in it, which is the only way to know
+                // what the car's add button has been putting there.
+                format!("P|{LIST_AT_PREFIX}Road trip/0|b-track"),
             ]
+        );
+        assert_eq!(
+            parse_media_id(&root, &format!("{LIST_AT_PREFIX}Road trip/0")),
+            Chosen::PlayListAt("Road trip".into(), 0),
+            "tapping a song plays the list from there, not the song alone"
         );
         assert_eq!(
             parse_media_id(&root, &format!("{PLAY_LIST_PREFIX}Road trip")),
@@ -955,6 +1013,35 @@ mod tests {
         assert_eq!(
             browse_lines(&root, LISTS_ID),
             [format!("P|{COLLECT_PREFIX}Favourites|Start a Favourites list")]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_song_row_in_a_collection_carries_a_usable_index() {
+        let root = fixture("lists-index");
+        let dir = rustamp_library::collection::dir_in(&root);
+        for name in ["b-track.mp3", "Zebra Album/deep.ogg"] {
+            let track = rustamp_library::Track::from_path(root.join(name));
+            rustamp_library::collection::add(&dir, "Mix", &track).unwrap();
+        }
+
+        let lines = browse_lines(&root, &format!("{LIST_PREFIX}Mix"));
+        assert_eq!(lines.len(), 4, "two commands and two songs: {lines:?}");
+        assert_eq!(lines[3], format!("P|{LIST_AT_PREFIX}Mix/1|deep"));
+        assert_eq!(
+            parse_media_id(&root, &format!("{LIST_AT_PREFIX}Mix/1")),
+            Chosen::PlayListAt("Mix".into(), 1)
+        );
+        // A name with a `/` in it never reaches a filename, so splitting on
+        // the last one is safe - and nonsense is refused rather than played.
+        assert_eq!(
+            parse_media_id(&root, &format!("{LIST_AT_PREFIX}Mix/not-a-number")),
+            Chosen::Nothing
+        );
+        assert_eq!(
+            parse_media_id(&root, &format!("{LIST_AT_PREFIX}Mix")),
+            Chosen::Nothing
         );
         let _ = std::fs::remove_dir_all(&root);
     }

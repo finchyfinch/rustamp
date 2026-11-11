@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  "That one is in the list": the same three list lines as `ic_collect`, with
+  the plus replaced by a tick.
+
+  The car draws a custom action as an icon alone - no label beside it - so a
+  change of icon is the only confirmation an app can give a driver that the
+  button did something. Shown for a few seconds after a track is added, then
+  back to the plus.
+
+  Literal white for the same reason as `ic_collect`: a theme attribute does
+  not resolve in the car's own context and the action comes out as a
+  broken-icon triangle.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#ffffffff">
+
+    <!-- The list, unchanged, so the button is recognisably the same one. -->
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M3,6h13v2h-13z" />
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M3,10h13v2h-13z" />
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M3,14h8v2h-8z" />
+
+    <!-- The tick, in the corner the plus came from. -->
+    <path
+        android:fillColor="#ffffffff"
+        android:pathData="M21.1,13.3l1.4,1.4 -5.6,5.6 -3.4,-3.4 1.4,-1.4 2,2z" />
+</vector>

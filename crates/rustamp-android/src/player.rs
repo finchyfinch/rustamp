@@ -18,7 +18,7 @@ use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use rustamp_audio::{Engine, EqSettings, PlaybackState};
-use rustamp_library::Added;
+use rustamp_library::{Added, PlayQueue, RepeatMode};
 
 use crate::browser::{self, Browser};
 use crate::platform::{self, Action, Focus};
@@ -38,6 +38,13 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Everything else is written the moment it changes, so this only decides how
 /// much of a track can be lost if the process is killed - a few seconds.
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How long the car's add button shows a tick after a track goes in.
+///
+/// Long enough to catch out of the corner of an eye at the wheel, short
+/// enough that the button is back to offering the next track before the
+/// song has got going.
+const COLLECTED_FOR: Duration = Duration::from_secs(4);
 
 /// The collection a track goes into when none has been chosen.
 ///
@@ -110,10 +117,18 @@ pub struct Player {
     /// What the queue was built from, for the log and for knowing whether a
     /// folder is already playing.
     queue_root: Option<PathBuf>,
+    /// The order Next and Previous move through, which under shuffle is a
+    /// permutation rather than a dice roll per press.
+    ///
+    /// The desktop's own queue, so both players shuffle the same way: every
+    /// track once before any repeats, and Previous replays what you just
+    /// heard. Holds indices into [`Self::tracks`], kept in step by
+    /// [`Self::sync_order`].
+    order: PlayQueue,
 
     /// What the MediaSession was last told, so it is only spoken to when it
     /// would hear something different.
-    last_pushed: Option<(bool, String, bool, String)>,
+    last_pushed: Option<(bool, String, bool, String, bool)>,
     next_state_push: Instant,
     /// The track whose cover the service already holds.
     art_for: Option<PathBuf>,
@@ -131,6 +146,15 @@ pub struct Player {
     /// Whether the queue the last run was playing from is being walked
     /// again, so it is asked for once rather than on every transport.
     queue_rebuilding: bool,
+
+    /// How long to keep telling the car a track was just collected.
+    ///
+    /// A head unit draws a custom action as an icon with no label, so the
+    /// only confirmation available to a driver is the button itself
+    /// changing - the plus becomes a tick for a moment. There is nowhere
+    /// else to put a message: the car owns the screen, and an app toast
+    /// goes to the phone in your pocket.
+    collected_until: Option<Instant>,
 }
 
 impl Player {
@@ -158,6 +182,7 @@ impl Player {
             ducked: false,
             queue: Vec::new(),
             queue_root: None,
+            order: PlayQueue::new(),
             message: None,
             last_pushed: None,
             next_state_push: Instant::now(),
@@ -167,6 +192,7 @@ impl Player {
             last_saved: None,
             next_save: Instant::now(),
             queue_rebuilding: false,
+            collected_until: None,
         }
     }
 
@@ -523,6 +549,14 @@ impl Player {
     ///
     /// [`extend_queue`]: Player::extend_queue
     pub fn play_tracks(&mut self, tracks: Vec<PathBuf>, dir: &Path) {
+        self.play_tracks_from(tracks, dir, None);
+    }
+
+    /// As [`Self::play_tracks`], but starting at a chosen track.
+    ///
+    /// `start` wins over shuffle: tapping a song in a playlist asks for that
+    /// song, and the shuffling applies to what comes after it.
+    pub fn play_tracks_from(&mut self, tracks: Vec<PathBuf>, dir: &Path, start: Option<usize>) {
         if tracks.is_empty() {
             log::info!("nothing to play under {}", dir.display());
             self.say("no music here");
@@ -536,12 +570,19 @@ impl Player {
         // happened to be - and for "shuffle all music" that is the top of
         // Music, which is equally honest about what is playing.
         self.show_folder(dir);
-        if self.shuffle {
-            self.playing = None;
-            self.play_random();
-        } else {
-            let first = self.queue[0].clone();
-            self.play_file(first);
+        match start {
+            Some(i) => {
+                let chosen = self.queue[i.min(self.queue.len() - 1)].clone();
+                self.play_file(chosen);
+            }
+            None if self.shuffle => {
+                self.playing = None;
+                self.play_random();
+            }
+            None => {
+                let first = self.queue[0].clone();
+                self.play_file(first);
+            }
         }
     }
 
@@ -704,10 +745,18 @@ impl Player {
         // whatever opens it next - very likely the desktop.
         let track = rustamp_library::read_metadata(&path);
         match rustamp_library::collection::add(&dir, &name, &track) {
-            Ok(Added::AlreadyThere) => self.say(format!("already in {name}")),
+            // A tick either way: the track is in the list, which is what
+            // the driver wanted to know. Saying "already there" with the
+            // same button would be a distinction without a difference at
+            // the wheel, and the phone's own message still draws it.
+            Ok(Added::AlreadyThere) => {
+                self.say(format!("already in {name}"));
+                self.mark_collected();
+            }
             Ok(made) => {
                 self.collect_into = Some(name.clone());
                 self.say(format!("added to {name}"));
+                self.mark_collected();
                 if made == Added::Created {
                     self.show_new_collections();
                 }
@@ -737,6 +786,27 @@ impl Player {
         self.show_new_collections();
     }
 
+    /// Turn the car's add button into a tick for a moment, and make sure
+    /// the car hears about it now rather than at the next heartbeat.
+    fn mark_collected(&mut self) {
+        self.collected_until = Some(Instant::now() + COLLECTED_FOR);
+        self.last_pushed = None;
+    }
+
+    /// Whether the button should still be showing a tick, clearing the
+    /// deadline once it has passed so the push that changes it back happens
+    /// exactly once.
+    fn just_collected(&mut self) -> bool {
+        match self.collected_until {
+            Some(until) if Instant::now() < until => true,
+            Some(_) => {
+                self.collected_until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
     /// Re-read the folder on screen when a collection has just appeared in
     /// it.
     ///
@@ -758,11 +828,17 @@ impl Player {
 
     /// Play the collection called `name`, from where collections are kept.
     pub fn play_collection(&mut self, name: &str) {
+        self.play_collection_at(name, 0);
+    }
+
+    /// Play the collection called `name`, starting at its `index`th track -
+    /// what tapping a song in the car's listing of it means.
+    pub fn play_collection_at(&mut self, name: &str, index: usize) {
         let Some(dir) = collections_dir() else {
             self.say("no music folder");
             return;
         };
-        self.play_playlist_file(&rustamp_library::collection::path_of(&dir, name));
+        self.play_playlist_file_at(&rustamp_library::collection::path_of(&dir, name), index);
     }
 
     /// Play a playlist file: its tracks become the queue, in their saved
@@ -772,6 +848,15 @@ impl Player {
     /// `.m3u` in the library as a row, not only the ones in `Playlists` -
     /// a list that came with an album has every right to be played.
     pub fn play_playlist_file(&mut self, path: &Path) {
+        self.play_playlist_file_at(path, 0);
+    }
+
+    /// As [`Self::play_playlist_file`], but starting at the `index`th entry
+    /// of the file.
+    ///
+    /// The index counts entries in the file, not tracks that turned out to
+    /// be here: the car listed the file, so that is what it is pointing at.
+    pub fn play_playlist_file_at(&mut self, path: &Path, index: usize) {
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -813,8 +898,18 @@ impl Player {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| path.to_path_buf());
+        // The index is into the file, and the tracks that are missing have
+        // just been dropped, so it has to be translated: the first surviving
+        // entry at or after the one asked for.
+        let start = list
+            .tracks
+            .iter()
+            .take(index)
+            .filter(|t| t.path.is_file())
+            .count()
+            .min(tracks.len() - 1);
         let count = tracks.len();
-        self.play_tracks(tracks, &dir);
+        self.play_tracks_from(tracks, &dir, Some(start));
         self.queue_root = None;
         self.say(format!("{name}: {count} tracks"));
     }
@@ -839,44 +934,75 @@ impl Player {
         self.queue_root = None;
     }
 
+    /// Bring the play order in step with the tracks there actually are.
+    ///
+    /// Done here rather than at every place that changes the list: the list
+    /// comes from the queue *or* the folder on screen, either can change
+    /// without passing through one place, and a queue that widens from 16 to
+    /// 6204 mid-track would otherwise leave the order describing a list that
+    /// no longer exists. The cursor is put back on whatever is playing by
+    /// path, so it survives a reshuffle, a widen, or a track the car chose
+    /// by media id without going through the order at all.
+    fn sync_order(&mut self, tracks: &[PathBuf]) {
+        self.order.set_len(tracks.len());
+        self.order.set_shuffle(self.shuffle);
+        self.order.set_repeat(if self.repeat {
+            RepeatMode::All
+        } else {
+            RepeatMode::Off
+        });
+        match self
+            .playing
+            .as_ref()
+            .and_then(|p| tracks.iter().position(|t| t == p))
+        {
+            Some(i) => {
+                self.order.jump_to(i);
+            }
+            // Nothing playing, or playing something outside this list: the
+            // next move should start from the beginning of the order rather
+            // than from wherever the cursor was left.
+            None => self.order.unset(),
+        }
+    }
+
+    /// Move one track along the play order - which under shuffle is a
+    /// shuffled order, not a fresh roll of the dice.
+    ///
+    /// That is the whole point of keeping an order: Previous replays the
+    /// track you just heard, and shuffle plays everything once before it
+    /// comes round again.
     pub fn skip(&mut self, delta: i32) {
         let tracks = self.tracks();
         if tracks.is_empty() {
             return;
         }
-        // Without a current track, Next starts at the top and Previous at the
-        // bottom, which is what a transport button is expected to do.
-        let next = match self
-            .playing
-            .as_ref()
-            .and_then(|p| tracks.iter().position(|t| t == p))
-        {
-            Some(i) => i as i32 + delta,
-            None if delta > 0 => 0,
-            None => tracks.len() as i32 - 1,
-        };
-        let next = if next < 0 || next >= tracks.len() as i32 {
-            if !self.repeat {
-                log::info!("end of folder, and repeat is off");
-                return;
-            }
-            next.rem_euclid(tracks.len() as i32)
+        self.sync_order(&tracks);
+        let next = if delta < 0 {
+            self.order.previous()
         } else {
-            next
+            self.order.next(true)
         };
-        self.play_file(tracks[next as usize].clone());
+        match next.and_then(|i| tracks.get(i).cloned()) {
+            Some(path) => self.play_file(path),
+            None => log::info!("end of the queue, and repeat is off"),
+        }
     }
 
     /// What happens when a track runs out.
     ///
-    /// Repeat here means repeat the folder, which is what a single latching
-    /// button can honestly mean; `skip` wraps when it is on and stops at the
-    /// end when it is off.
+    /// Repeat here means repeat the queue, which is what a single latching
+    /// button can honestly mean. Unlike the Next button this stops at the
+    /// end when repeat is off, rather than wrapping.
     pub fn advance(&mut self) {
-        if self.shuffle {
-            self.play_random();
-        } else {
-            self.skip(1);
+        let tracks = self.tracks();
+        if tracks.is_empty() {
+            return;
+        }
+        self.sync_order(&tracks);
+        match self.order.next(false).and_then(|i| tracks.get(i).cloned()) {
+            Some(path) => self.play_file(path),
+            None => log::info!("end of the queue, and repeat is off"),
         }
     }
 
@@ -1028,11 +1154,13 @@ impl Player {
                     self.paused_by_focus = false;
                 }
                 Action::Stop => self.stop(),
-                // The same as the button: with shuffle on, the car's Next
-                // and a headset's double-press pick at random too.
-                Action::Next => self.advance(),
-                // Previous stays in order. There is no history to step back
-                // through, and a random track is not a previous one.
+                // The buttons wrap at the end of the queue, where a track
+                // running out stops: pressing Next is asking for another
+                // track, and refusing at the end of a shuffle would look
+                // like a dead button.
+                Action::Next => self.skip(1),
+                // And Previous walks the same order backwards, so it
+                // replays what you just heard rather than rolling again.
                 Action::Prev => self.skip(-1),
                 // The shuffle button in the car. It sets rather than flips,
                 // so the skin's own button and the car's cannot end up
@@ -1059,6 +1187,9 @@ impl Player {
                 }
                 browser::Chosen::Folder { dir, shuffle } => self.queue_folder(dir, shuffle),
                 browser::Chosen::PlayList(name) => self.play_collection(&name),
+                browser::Chosen::PlayListAt(name, index) => {
+                    self.play_collection_at(&name, index)
+                }
                 // Chosen from the car, so there is no keyboard: this picks
                 // an existing collection, or starts the default one.
                 browser::Chosen::CollectInto(name) => self.choose_collection(&name),
@@ -1133,7 +1264,16 @@ impl Player {
             .collect_into
             .clone()
             .unwrap_or_else(|| DEFAULT_COLLECTION.to_string());
-        let current = (playing, self.title.clone(), self.shuffle, collection.clone());
+        // In the tuple so the tick both appears and goes away promptly:
+        // without it the change back would wait for the heartbeat.
+        let collected = self.just_collected();
+        let current = (
+            playing,
+            self.title.clone(),
+            self.shuffle,
+            collection.clone(),
+            collected,
+        );
         // The heartbeat is only for the position, which only moves while the
         // track does. A stopped player that kept re-posting its notification
         // every few seconds would be burning battery to say nothing.
@@ -1149,6 +1289,7 @@ impl Player {
             self.engine.duration().unwrap_or_default().as_millis() as i64,
             self.shuffle,
             &collection,
+            collected,
         );
         self.last_pushed = Some(current);
         self.next_state_push = Instant::now() + HEARTBEAT;

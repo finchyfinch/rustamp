@@ -479,6 +479,7 @@ pub fn update_state(
     dur_ms: i64,
     shuffle: bool,
     collection: &str,
+    collected: bool,
 ) {
     with_service(|env, class| {
         let title = env.new_string(title)?;
@@ -490,7 +491,7 @@ pub fn update_state(
         env.call_static_method(
             class,
             "updateState",
-            "(ZLjava/lang/String;Ljava/lang/String;JJZLjava/lang/String;)V",
+            "(ZLjava/lang/String;Ljava/lang/String;JJZLjava/lang/String;Z)V",
             &[
                 JValue::Bool(u8::from(playing)),
                 JValue::Object(&title),
@@ -499,6 +500,7 @@ pub fn update_state(
                 JValue::Long(dur_ms),
                 JValue::Bool(u8::from(shuffle)),
                 JValue::Object(&collection),
+                JValue::Bool(u8::from(collected)),
             ],
         )?;
         Ok(())
