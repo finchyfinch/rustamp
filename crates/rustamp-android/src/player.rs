@@ -99,6 +99,9 @@ pub struct Player {
     /// lives with the music - see [`rustamp_library::collection`] - so this
     /// is only which of them is being filled.
     pub collect_into: Option<String>,
+    /// Whether the Settings page for "All files access" has been opened
+    /// once already, so it is offered rather than pressed on the user.
+    pub asked_all_files: bool,
 
     /// Whether the system has given us audio focus. Asked for before play
     /// and given back on stop, so another player is not talked over.
@@ -186,6 +189,7 @@ impl Player {
             balance: 0,
             eq: EqSettings::default(),
             collect_into: None,
+            asked_all_files: false,
             holds_focus: false,
             paused_by_focus: false,
             ducked: false,
@@ -229,6 +233,7 @@ impl Player {
         self.repeat = saved.repeat;
         self.queue_root = saved.queue_root.clone();
         self.collect_into = saved.collect_into.clone();
+        self.asked_all_files = saved.asked_all_files;
 
         // `sanitized` has already dropped a track that is no longer there.
         if let Some(track) = saved.track.clone() {
@@ -356,6 +361,7 @@ impl Player {
             volume: self.volume,
             balance: self.balance,
             collect_into: self.collect_into.clone(),
+            asked_all_files: self.asked_all_files,
             ..Saved::default()
         };
         saved.set_eq(&self.eq);

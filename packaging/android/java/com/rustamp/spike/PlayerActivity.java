@@ -73,6 +73,50 @@ public class PlayerActivity extends NativeActivity {
     private static native void nativeCollectionNamed(String name);
 
     /**
+     * Whether the app may write files in shared storage that it did not
+     * create - a playlist copied over from the desktop, say.
+     *
+     * <p>Always true below API 30, where scoped storage did not yet police
+     * this.
+     */
+    public boolean hasAllFilesAccess() {
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            return true;
+        }
+        return android.os.Environment.isExternalStorageManager();
+    }
+
+    /**
+     * Open the Settings page where "All files access" is turned on.
+     *
+     * <p>Not a runtime permission: there is no dialog to show and no result
+     * to wait for, so this opens the screen and the player checks again
+     * later. The per-app screen is the polite one; the list of every app is
+     * the fallback for a device that does not offer it.
+     */
+    public void requestAllFilesAccess() {
+        runOnUiThread(() -> {
+            if (android.os.Build.VERSION.SDK_INT < 30) {
+                return;
+            }
+            try {
+                startActivity(new android.content.Intent(
+                        android.provider.Settings
+                                .ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:" + getPackageName())));
+            } catch (Throwable t) {
+                try {
+                    startActivity(new android.content.Intent(
+                            android.provider.Settings
+                                    .ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (Throwable t2) {
+                    android.util.Log.e("RustAmp", "no All files access screen to open", t2);
+                }
+            }
+        });
+    }
+
+    /**
      * Ask for a collection's name.
      *
      * <p>The skin has no text field — it is a bitmap of Winamp's — and a

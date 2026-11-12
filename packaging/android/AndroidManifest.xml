@@ -28,6 +28,24 @@
         android:maxSdkVersion="32" />
 
     <!--
+      Writing playlists that came from somewhere else.
+
+      Reading music needs nothing more than the above, and a playlist this
+      app wrote it can rewrite. But scoped storage records which package owns
+      each file in shared storage and lets an app write only its own, so a
+      collection copied onto the phone from the desktop is readable, playable
+      and impossible to add to - the car's button fails with EACCES, and the
+      app cannot even delete it to start again (the unlink comes back ENOENT).
+      Both were measured on the device; there is no narrower permission and
+      no MediaStore call that helps, because the ones that exist need a
+      consent dialog and an activity, which a car has neither of.
+
+      It is not granted by a runtime prompt: the user turns it on in Settings,
+      which the player opens for them once. See `request_all_files_access`.
+    -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+    <!--
       Android stops an app's audio shortly after its last activity goes away
       unless the process holds a foreground service, so playing in the
       background needs all three of these. The MEDIA_PLAYBACK one is required

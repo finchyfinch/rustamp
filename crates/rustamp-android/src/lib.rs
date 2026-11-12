@@ -882,6 +882,7 @@ mod android {
                         // The car browses on a binder thread with no access to
                         // this one, so it reads the root from there.
                         platform::set_music_root(&dir);
+                        self.offer_all_files_access();
                         player::with_player(|p| {
                             p.ensure_browser();
                             if let Some(b) = &p.browser {
@@ -1335,6 +1336,35 @@ mod android {
     }
 
     impl Spike {
+        /// Send the user to "All files access" once, if they are not there
+        /// already.
+        ///
+        /// Only playlists need it. Music reads fine without it, and a
+        /// collection this app wrote it can rewrite; what it cannot touch is
+        /// one that arrived from the desktop, because scoped storage lets an
+        /// app write only the files it owns. There is no prompt for this
+        /// permission - only a Settings page - so asking means opening that
+        /// page, which is far too rude to do more than once. Whether they
+        /// said yes is read from the system each time; this only remembers
+        /// that they were asked.
+        fn offer_all_files_access(&mut self) {
+            if platform::has_all_files_access(&self.app) {
+                return;
+            }
+            let asked = player::with_player(|p| {
+                let asked = p.asked_all_files;
+                p.asked_all_files = true;
+                if !asked {
+                    p.say("allow all files to use playlists from the pc");
+                }
+                asked
+            });
+            if !asked {
+                log::info!("opening the All files access screen, once");
+                platform::request_all_files_access(&self.app);
+            }
+        }
+
         /// Ask Java what the cutout and system bars are using.
         ///
         /// Dropping the stack forces the next frame to recompute and log it,

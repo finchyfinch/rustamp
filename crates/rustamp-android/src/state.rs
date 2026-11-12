@@ -41,6 +41,13 @@ pub struct Saved {
     /// Ten bands, but stored as a list so a build with a different number of
     /// them still reads the file instead of refusing it.
     pub eq_bands_db: Vec<f32>,
+    /// Whether the user has already been sent to the "All files access"
+    /// screen once.
+    ///
+    /// Not whether they granted it - that is read from the system - but
+    /// whether we have asked. There is no prompt for this permission, only
+    /// a Settings page, and opening it on every launch would be a pest.
+    pub asked_all_files: bool,
     /// The collection "add this track" drops tracks into, by name.
     ///
     /// The name, not a path: the collection itself lives with the music, and
@@ -61,6 +68,7 @@ impl Default for Saved {
             eq_enabled: false,
             eq_preamp_db: 0.0,
             eq_bands_db: vec![0.0; BAND_COUNT],
+            asked_all_files: false,
             collect_into: None,
         }
     }

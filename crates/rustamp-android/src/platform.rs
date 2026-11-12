@@ -356,6 +356,29 @@ pub fn safe_insets(app: &AndroidApp) -> crate::Insets {
     }
 }
 
+/// Whether the app may write files in shared storage it did not create.
+///
+/// Needs the activity, so a process the car started cannot answer - it says
+/// false there, and nothing asks, because the Settings screen it would lead
+/// to is not something a car can show.
+pub fn has_all_files_access(app: &AndroidApp) -> bool {
+    with_env(app, |env, activity| {
+        env.call_method(activity, "hasAllFilesAccess", "()Z", &[])?.z()
+    })
+    .unwrap_or(false)
+}
+
+/// Open the Settings page where "All files access" is turned on.
+///
+/// There is no prompt and no result for this one: the user is sent to a
+/// screen and the answer is read back later with [`has_all_files_access`].
+pub fn request_all_files_access(app: &AndroidApp) {
+    with_env(app, |env, activity| {
+        env.call_method(activity, "requestAllFilesAccess", "()V", &[])?;
+        Ok(())
+    });
+}
+
 /// Ask the activity to put up the keyboard and let a collection be named.
 ///
 /// Only reachable with a window open: a process the car started has no
