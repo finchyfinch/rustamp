@@ -261,6 +261,13 @@ pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeAttach(
         Ok(dir) => set_data_dir(&dir),
         Err(e) => log::error!("could not find the data directory: {e}"),
     }
+    // And where the music is. Browsing used to be the only thing that asked,
+    // which was enough right up until a car resumed the last session instead
+    // of browsing for a new one: nothing had resolved the Music folder, so
+    // the collections live nowhere, and the car's add button failed with a
+    // message only the phone's own title bar could show. Asking here, where
+    // there is a JNIEnv anyway, means every process knows from the start.
+    resolve_music_root(&mut env);
     crate::player::restore();
     crate::player::ensure_pump();
 }

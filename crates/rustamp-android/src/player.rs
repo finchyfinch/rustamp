@@ -46,6 +46,15 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 /// song has got going.
 const COLLECTED_FOR: Duration = Duration::from_secs(4);
 
+/// How many places to dip into while the library is being walked again, and
+/// how many tracks are enough to stop dipping.
+///
+/// Only a bridge: the real queue replaces this within the minute. Enough
+/// that pressing Next twice in that minute does not come back to the same
+/// song, cheap enough that it costs nothing to do on the way past.
+const STAGE_PROBES: usize = 6;
+const STAGE_ENOUGH: usize = 20;
+
 /// The collection a track goes into when none has been chosen.
 ///
 /// Pressing the car's button should keep the track, not start a conversation
@@ -259,6 +268,42 @@ impl Player {
         };
         self.queue_rebuilding = true;
         log::info!("rebuilding the queue from {}", root.display());
+
+        // Walking six thousand files takes the better part of a minute, and
+        // until it lands `tracks` falls back to the folder on screen - which
+        // after a resume is the album the restored track came from. The
+        // first Next of a drive would step through that album instead of
+        // carrying on with the shuffle. Staging a handful now, the same way
+        // a cold tap in the car does, gives the transport somewhere from the
+        // right place to go; the walk widens it a moment later.
+        let quick = if self.shuffle {
+            // One probe lands on one album, and an album of one track makes
+            // a Next that replays the same song. A few probes into
+            // different parts of the library give the half minute something
+            // to move through.
+            let mut staged: Vec<PathBuf> = Vec::new();
+            for probe in 0..STAGE_PROBES {
+                for track in browser::first_tracks_under(&root, Some(seed().wrapping_add(probe)))
+                {
+                    if !staged.contains(&track) {
+                        staged.push(track);
+                    }
+                }
+                if staged.len() >= STAGE_ENOUGH {
+                    break;
+                }
+            }
+            staged
+        } else {
+            // In order, this is a prefix of the full walk, so widening it
+            // later changes nothing that has already played.
+            browser::first_tracks_under(&root, None)
+        };
+        if !quick.is_empty() {
+            log::info!("staged {} tracks while {} is walked", quick.len(), root.display());
+            self.queue = quick;
+        }
+
         let spawned = std::thread::Builder::new()
             .name("rustamp-requeue".into())
             .spawn(move || {
@@ -279,11 +324,15 @@ impl Player {
     /// Take the rebuilt queue, unless something was chosen while it walked.
     fn adopt_restored_queue(&mut self, tracks: Vec<PathBuf>, root: &Path) {
         self.queue_rebuilding = false;
-        if self.queue_root.as_deref() != Some(root) || !self.queue.is_empty() {
+        // Something else was chosen while the walk ran - another folder in
+        // the car, a track on the phone, which clears the root - and that
+        // choice wins. The queue being non-empty is no longer the test: the
+        // staged handful above put tracks there on purpose.
+        if self.queue_root.as_deref() != Some(root) {
             log::info!("the queue moved on while {} was walked", root.display());
             return;
         }
-        if tracks.is_empty() {
+        if tracks.is_empty() || tracks.len() <= self.queue.len() {
             return;
         }
         log::info!("queue restored: {} tracks under {}", tracks.len(), root.display());
@@ -733,6 +782,10 @@ impl Player {
             return;
         };
         let Some(dir) = collections_dir() else {
+            // The car has no way to show this - a custom action that fails
+            // looks exactly like one that was not pressed - so say it loudly
+            // where it can be found afterwards.
+            log::error!("cannot collect: the Music folder has not been resolved");
             self.say("no music folder");
             return;
         };
