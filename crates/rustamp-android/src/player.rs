@@ -22,6 +22,7 @@ use rustamp_library::{Added, PlayQueue, RepeatMode};
 
 use crate::browser::{self, Browser};
 use crate::platform::{self, Action, Focus};
+use crate::shuffle;
 use crate::state::{self, Saved};
 
 /// How often the pump looks at playback. Fast enough that the end of a track
@@ -74,6 +75,23 @@ pub fn collections_dir() -> Option<std::path::PathBuf> {
 /// A navigation prompt should win comfortably without the music disappearing.
 const DUCK_LEVEL: f32 = 0.25;
 
+/// How long to hold back the car's update after a new track is asked for,
+/// waiting for the engine to open it.
+///
+/// The engine loads on its own thread, so for a moment after `play_file` it
+/// still reports the old track's position and length. Pushing then told the
+/// car the new song was already minutes in, and the car counted on from
+/// there until the five-second heartbeat corrected it. Opening a file takes
+/// milliseconds, so this is only a ceiling for one that will not open.
+const LOAD_GRACE: Duration = Duration::from_secs(1);
+
+/// How many missing files in a row Next will step over before giving up.
+///
+/// A saved shuffle names files that may since have been moved or deleted;
+/// passing over the odd one is right, but a list that has gone entirely
+/// should not spin through thousands of names on the pump thread.
+const MAX_MISSING: usize = 50;
+
 /// Everything that keeps playing when the window is gone.
 pub struct Player {
     pub engine: Engine,
@@ -90,6 +108,7 @@ pub struct Player {
     /// The title and artist apart, as a car wants them.
     pub track_title: String,
     pub artist: String,
+    pub album: String,
     pub shuffle: bool,
     pub repeat: bool,
     pub volume: f32,
@@ -137,6 +156,26 @@ pub struct Player {
     /// heard. Holds indices into [`Self::tracks`], kept in step by
     /// [`Self::sync_order`].
     order: PlayQueue,
+    /// The shuffled order being played, when shuffle is on.
+    ///
+    /// Made only when someone asks for shuffle - pressing the button,
+    /// "Shuffle all music", choosing something new to play with shuffle on
+    /// - and kept on disk beside the state, so the next drive carries on
+    /// down the same list rather than rolling a new one. See [`shuffle`].
+    shuffled: Vec<PathBuf>,
+    /// Bumped each time a new order is made, so a slow check for repeated
+    /// songs knows when the list it read has been replaced.
+    shuffle_id: u64,
+    /// Whether the order was made from only part of what was asked for -
+    /// the handful staged while the library is walked - and should be made
+    /// again from the whole list once it lands.
+    shuffle_partial: bool,
+    /// Whether the order has been checked for repeated songs. Saved with
+    /// it, so a check the process did not live to finish is done again.
+    shuffle_checked: bool,
+    /// The engine's generation when a track was last asked for, and when.
+    /// See [`LOAD_GRACE`].
+    pending_load: Option<(u64, Instant)>,
 
     /// What the MediaSession was last told, so it is only spoken to when it
     /// would hear something different.
@@ -183,6 +222,7 @@ impl Player {
             title: "RustAmp".into(),
             track_title: String::new(),
             artist: String::new(),
+            album: String::new(),
             shuffle: false,
             repeat: false,
             volume,
@@ -196,6 +236,11 @@ impl Player {
             queue: Vec::new(),
             queue_root: None,
             order: PlayQueue::new(),
+            shuffled: Vec::new(),
+            shuffle_id: 0,
+            shuffle_partial: false,
+            shuffle_checked: false,
+            pending_load: None,
             message: None,
             last_pushed: None,
             next_state_push: Instant::now(),
@@ -234,6 +279,20 @@ impl Player {
         self.queue_root = saved.queue_root.clone();
         self.collect_into = saved.collect_into.clone();
         self.asked_all_files = saved.asked_all_files;
+        if self.shuffle {
+            // The order the last run was walking through, so this drive
+            // carries on down it rather than starting a new one.
+            let (order, checked) = shuffle::load(&dir.join(shuffle::FILE));
+            self.shuffled = order;
+            self.shuffle_checked = checked;
+            log::info!(
+                "restored a shuffle of {} tracks (checked for repeats: {checked})",
+                self.shuffled.len()
+            );
+            if !checked {
+                self.find_repeated_songs();
+            }
+        }
 
         // `sanitized` has already dropped a track that is no longer there.
         if let Some(track) = saved.track.clone() {
@@ -242,6 +301,7 @@ impl Player {
             self.track_title = meta.title.clone().unwrap_or_else(|| meta.file_stem());
             self.artist = meta.artist.clone().or_else(|| meta.album_artist.clone())
                 .unwrap_or_default();
+            self.album = meta.album.clone().unwrap_or_default();
             // Loaded but not started, so the position and length show and
             // Play has something to resume.
             self.engine.load(&track, false);
@@ -266,6 +326,11 @@ impl Player {
     /// walk is on its own thread, and the queue appears when it lands.
     fn ensure_queue(&mut self) {
         if !self.queue.is_empty() || self.queue_rebuilding {
+            return;
+        }
+        // A whole shuffle came back from disk, and that is what plays. The
+        // folder it was made from is only needed again if shuffle goes off.
+        if self.shuffle && !self.shuffled.is_empty() && !self.shuffle_partial {
             return;
         }
         let Some(root) = self.queue_root.clone() else {
@@ -342,6 +407,12 @@ impl Player {
         }
         log::info!("queue restored: {} tracks under {}", tracks.len(), root.display());
         self.queue = tracks;
+        // Shuffle was on but there was no order to come back to - the first
+        // run of a build that keeps one - or the order was made from the
+        // staged handful. Either way it is made once, from everything.
+        if self.shuffle && (self.shuffled.is_empty() || self.shuffle_partial) {
+            self.make_shuffle(self.queue.clone(), self.playing.clone());
+        }
     }
 
     /// What to write down.
@@ -453,7 +524,12 @@ impl Player {
         // directly left `playing` empty, and then nothing could say what was
         // on: not Next, not the row marker, not "show what's playing".
         if self.playing.is_none() {
-            if let Some(first) = self.queue.first().cloned() {
+            let first = if self.shuffle && !self.shuffled.is_empty() {
+                self.shuffled.first()
+            } else {
+                self.queue.first()
+            };
+            if let Some(first) = first.cloned() {
                 self.play_file(first);
                 return;
             }
@@ -522,6 +598,9 @@ impl Player {
             .clone()
             .or_else(|| track.album_artist.clone())
             .unwrap_or_default();
+        self.album = track.album.clone().unwrap_or_default();
+        // Read before the load is sent, so a change means this load landed.
+        self.pending_load = Some((self.engine.generation(), Instant::now()));
         self.engine.load(&path, true);
         self.playing = Some(path);
         // The next push has a new track to announce, so do not wait for the
@@ -568,10 +647,30 @@ impl Player {
         self.browser = Some(Browser::at(root, dir));
     }
 
-    /// Move to the next or previous track in the folder being browsed.
-    /// What Next, Previous and shuffle move through: the queue if a folder
-    /// was chosen, otherwise the folder on screen.
+    /// What Next and Previous move through: the shuffled order when shuffle
+    /// is on, otherwise [`Self::base_tracks`].
+    ///
+    /// Shuffle on with no order yet - a new folder chosen, or the queue
+    /// cleared - makes one here, from what would otherwise have played in
+    /// order. That is the one place an order is made without the button
+    /// being pressed, and it is still in answer to choosing something new.
     fn tracks(&mut self) -> Vec<PathBuf> {
+        if !self.shuffle {
+            return self.base_tracks();
+        }
+        if self.shuffled.is_empty() {
+            let base = self.base_tracks();
+            if base.is_empty() {
+                return base;
+            }
+            self.make_shuffle(base, self.playing.clone());
+        }
+        self.shuffled.clone()
+    }
+
+    /// What there is to play, in order: the queue if a folder was chosen,
+    /// otherwise the folder on screen.
+    fn base_tracks(&mut self) -> Vec<PathBuf> {
         if !self.queue.is_empty() {
             return self.queue.clone();
         }
@@ -625,15 +724,19 @@ impl Player {
         // happened to be - and for "shuffle all music" that is the top of
         // Music, which is equally honest about what is playing.
         self.show_folder(dir);
-        match start {
-            Some(i) => {
-                let chosen = self.queue[i.min(self.queue.len() - 1)].clone();
-                self.play_file(chosen);
+        let chosen = start.map(|i| self.queue[i.min(self.queue.len() - 1)].clone());
+        if self.shuffle {
+            // Choosing something to play with shuffle on is asking for a new
+            // shuffle of it. A chosen song leads; otherwise the order's own
+            // first track does, which is as random a start as any.
+            self.make_shuffle(self.queue.clone(), chosen);
+            if let Some(first) = self.shuffled.first().cloned() {
+                self.play_file(first);
             }
-            None if self.shuffle => {
-                self.playing = None;
-                self.play_random();
-            }
+            return;
+        }
+        match chosen {
+            Some(chosen) => self.play_file(chosen),
             None => {
                 let first = self.queue[0].clone();
                 self.play_file(first);
@@ -651,6 +754,10 @@ impl Player {
     fn queue_folder(&mut self, dir: PathBuf, shuffle: bool) {
         // Set before the walk, so the car's shuffle light is right while it
         // is still going and `play_tracks` starts in the right place.
+        // "Play all" is asking for order, so any shuffle is put away.
+        if !shuffle {
+            self.forget_shuffle();
+        }
         self.shuffle = shuffle;
         self.say(if shuffle { "shuffling..." } else { "scanning..." });
         let walking = dir.clone();
@@ -717,6 +824,11 @@ impl Player {
         }
         log::info!("queue widened from {} to {} tracks", self.queue.len(), tracks.len());
         self.queue = tracks;
+        // The same request, now with everything in it: the order made from
+        // the staged handful is replaced, keeping the song already playing.
+        if self.shuffle {
+            self.make_shuffle(self.queue.clone(), self.playing.clone());
+        }
         self.say(format!("{} tracks", self.queue.len()));
     }
 
@@ -745,6 +857,8 @@ impl Player {
             log::info!("nothing new to add under {}", dir.display());
             return 0;
         }
+        let was_empty = self.queue.is_empty();
+        let new_tracks = tracks.clone();
         // The track playing now belongs at the front, so Next carries on into
         // what was just added rather than starting over.
         if self.queue.is_empty() {
@@ -756,6 +870,29 @@ impl Player {
         }
         self.queue.extend(tracks);
         self.queue_root = Some(dir.to_path_buf());
+        if self.shuffle {
+            if was_empty || self.shuffled.is_empty() {
+                // The order was of the folder on screen, which the queue has
+                // just replaced.
+                self.make_shuffle(self.queue.clone(), self.playing.clone());
+            } else {
+                // Mixed into what is still to come, rather than starting the
+                // shuffle again from scratch.
+                let cursor = self
+                    .playing
+                    .as_ref()
+                    .and_then(|p| self.shuffled.iter().position(|t| t == p));
+                shuffle::merge_into_tail(
+                    &mut self.shuffled,
+                    cursor,
+                    new_tracks,
+                    &mut shuffle::Rng::from_clock(),
+                );
+                self.shuffle_checked = false;
+                self.save_shuffle();
+                self.find_repeated_songs();
+            }
+        }
         log::info!("added {added} tracks under {}; queue is {}", dir.display(), self.queue.len());
         added
     }
@@ -991,6 +1128,120 @@ impl Player {
         }
         self.queue.clear();
         self.queue_root = None;
+        // What it was a shuffle of has gone. With shuffle still on, the next
+        // step makes a new order of whatever is chosen next.
+        self.forget_shuffle();
+    }
+
+    /// Turn shuffle on or off: the skin's button and the car's.
+    ///
+    /// On makes a new order of what is playing, starting from the song
+    /// playing now. Off forgets it, and Next carries on in order from the
+    /// same song. Setting it to what it already is does nothing - in
+    /// particular, it does not reshuffle.
+    pub fn set_shuffle(&mut self, on: bool) {
+        if self.shuffle == on {
+            return;
+        }
+        self.shuffle = on;
+        if on {
+            let base = self.base_tracks();
+            if !base.is_empty() {
+                self.make_shuffle(base, self.playing.clone());
+            }
+        } else {
+            self.forget_shuffle();
+        }
+    }
+
+    /// Make a new shuffled order of `tracks`, with `first` at the front, and
+    /// write it down at once.
+    fn make_shuffle(&mut self, tracks: Vec<PathBuf>, first: Option<PathBuf>) {
+        self.shuffled = shuffle::make(tracks, first.as_deref(), &mut shuffle::Rng::from_clock());
+        self.shuffle_id = self.shuffle_id.wrapping_add(1);
+        // Made from the staged handful while the library is walked again;
+        // the walk landing makes it again from everything.
+        self.shuffle_partial = self.queue_rebuilding;
+        self.shuffle_checked = false;
+        log::info!("new shuffle of {} tracks", self.shuffled.len());
+        self.save_shuffle();
+        self.find_repeated_songs();
+    }
+
+    fn forget_shuffle(&mut self) {
+        if !self.shuffled.is_empty() {
+            log::info!("shuffle of {} tracks put away", self.shuffled.len());
+        }
+        self.shuffled.clear();
+        self.shuffle_partial = false;
+        self.shuffle_id = self.shuffle_id.wrapping_add(1);
+        if let Some(dir) = platform::data_dir() {
+            shuffle::remove(&dir.join(shuffle::FILE));
+        }
+    }
+
+    fn save_shuffle(&self) {
+        let Some(dir) = platform::data_dir() else { return };
+        let file = dir.join(shuffle::FILE);
+        if let Err(e) = shuffle::save(&file, &self.shuffled, self.shuffle_checked) {
+            log::warn!("could not write the shuffle: {e}");
+        }
+    }
+
+    /// Look for the same song more than once in the order - a single that
+    /// is also on a compilation - and drop the later copies.
+    ///
+    /// Reading the tags of thousands of files takes a while, so it happens
+    /// on a thread of its own after playback has started, and the result is
+    /// only taken if the order it read is still the one playing.
+    fn find_repeated_songs(&self) {
+        if self.shuffled.len() < 2 {
+            return;
+        }
+        let order = self.shuffled.clone();
+        let id = self.shuffle_id;
+        let spawned = std::thread::Builder::new()
+            .name("rustamp-repeats".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let tracks: Vec<rustamp_library::Track> =
+                    order.iter().map(|p| rustamp_library::read_metadata(p)).collect();
+                with_player(|p| p.drop_repeated_songs(id, &tracks, started));
+            });
+        if let Err(e) = spawned {
+            log::warn!("could not check the shuffle for repeats: {e}");
+        }
+    }
+
+    fn drop_repeated_songs(
+        &mut self,
+        id: u64,
+        tracks: &[rustamp_library::Track],
+        started: Instant,
+    ) {
+        if id != self.shuffle_id {
+            log::info!("the shuffle changed while it was checked for repeats");
+            return;
+        }
+        let drop = shuffle::repeated_songs(&self.shuffled, tracks, self.playing.as_deref());
+        log::info!(
+            "checked {} tracks for repeats in {:.0}s: {} found",
+            tracks.len(),
+            started.elapsed().as_secs_f32(),
+            drop.len()
+        );
+        self.shuffle_checked = true;
+        if drop.is_empty() {
+            // Written anyway, so the order is marked as checked.
+            self.save_shuffle();
+            return;
+        }
+        for path in &drop {
+            log::info!("same song twice; leaving out {}", path.display());
+        }
+        let drop: std::collections::HashSet<PathBuf> = drop.into_iter().collect();
+        self.shuffled.retain(|p| !drop.contains(p));
+        self.save_shuffle();
     }
 
     /// Bring the play order in step with the tracks there actually are.
@@ -1004,8 +1255,15 @@ impl Player {
     /// by media id without going through the order at all.
     fn sync_order(&mut self, tracks: &[PathBuf]) {
         self.order.set_len(tracks.len());
-        self.order.set_shuffle(self.shuffle);
-        self.order.set_repeat(if self.repeat {
+        // Never shuffled here: under shuffle the list itself is the
+        // shuffled order, made once and kept, and this only walks it. A
+        // shuffling `PlayQueue` rolled a new order whenever the list changed
+        // length or came to its end.
+        self.order.set_shuffle(false);
+        // A shuffle that reaches its last song goes back to the top of the
+        // same order, rather than stopping or rolling a new one.
+        let wrap = self.repeat || (self.shuffle && !self.shuffled.is_empty());
+        self.order.set_repeat(if wrap {
             RepeatMode::All
         } else {
             RepeatMode::Off
@@ -1032,57 +1290,43 @@ impl Player {
     /// track you just heard, and shuffle plays everything once before it
     /// comes round again.
     pub fn skip(&mut self, delta: i32) {
-        let tracks = self.tracks();
-        if tracks.is_empty() {
-            return;
-        }
-        self.sync_order(&tracks);
-        let next = if delta < 0 {
-            self.order.previous()
-        } else {
-            self.order.next(true)
-        };
-        match next.and_then(|i| tracks.get(i).cloned()) {
-            Some(path) => self.play_file(path),
-            None => log::info!("end of the queue, and repeat is off"),
-        }
+        self.step(delta < 0, true);
     }
 
     /// What happens when a track runs out.
     ///
     /// Repeat here means repeat the queue, which is what a single latching
     /// button can honestly mean. Unlike the Next button this stops at the
-    /// end when repeat is off, rather than wrapping.
+    /// end when repeat is off, rather than wrapping - except under shuffle,
+    /// which goes round its order again.
     pub fn advance(&mut self) {
+        self.step(false, false);
+    }
+
+    /// One move along the order, stepping over files that have gone.
+    fn step(&mut self, back: bool, manual: bool) {
         let tracks = self.tracks();
         if tracks.is_empty() {
             return;
         }
         self.sync_order(&tracks);
-        match self.order.next(false).and_then(|i| tracks.get(i).cloned()) {
-            Some(path) => self.play_file(path),
-            None => log::info!("end of the queue, and repeat is off"),
-        }
-    }
-
-    pub fn play_random(&mut self) {
-        let tracks = self.tracks();
-        if tracks.is_empty() {
-            return;
-        }
-        let mut i = seed() % tracks.len();
-        // Shuffle landing on the track that just finished looks broken, so
-        // step off it when there is anywhere else to go.
-        if tracks.len() > 1 {
-            let current = self
-                .playing
-                .as_ref()
-                .and_then(|p| tracks.iter().position(|t| t == p));
-            if current == Some(i) {
-                i = (i + 1) % tracks.len();
+        for _ in 0..tracks.len().min(MAX_MISSING) {
+            let next = if back {
+                self.order.previous()
+            } else {
+                self.order.next(manual)
+            };
+            let Some(path) = next.and_then(|i| tracks.get(i).cloned()) else {
+                log::info!("end of the queue, and repeat is off");
+                return;
+            };
+            if path.is_file() {
+                self.play_file(path);
+                return;
             }
+            log::warn!("{} is not there any more; stepping over it", path.display());
         }
-        self.play_file(tracks[i].clone());
+        log::warn!("nothing playable within {MAX_MISSING} tracks");
     }
 
     pub fn set_volume(&mut self, volume: f32) {
@@ -1226,7 +1470,7 @@ impl Player {
                 // disagreeing about which way shuffle is.
                 Action::Shuffle(on) => {
                     log::info!("shuffle {on} (from the system)");
-                    self.shuffle = on;
+                    self.set_shuffle(on);
                 }
                 // The car's other button: keep this track.
                 Action::Collect => self.collect_playing(),
@@ -1315,6 +1559,21 @@ impl Player {
             self.last_pushed = None;
         }
 
+        // A new track has been asked for but the engine has not opened it
+        // yet, so its position and length are still the last track's. Wait
+        // for it - see LOAD_GRACE - and then push at once.
+        if let Some((generation, since)) = self.pending_load {
+            if self.engine.generation() != generation {
+                self.pending_load = None;
+                self.last_pushed = None;
+            } else if since.elapsed() < LOAD_GRACE {
+                return;
+            } else {
+                // It would not open. Say what we can rather than nothing.
+                self.pending_load = None;
+            }
+        }
+
         // Shuffle and the collection are in here so that changing either
         // pushes: the car draws both buttons from what the session was last
         // told, and without this they would wait for the track to change
@@ -1344,6 +1603,7 @@ impl Player {
             playing,
             &self.track_title,
             &self.artist,
+            &self.album,
             self.engine.position().as_millis() as i64,
             self.engine.duration().unwrap_or_default().as_millis() as i64,
             self.shuffle,

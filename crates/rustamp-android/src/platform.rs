@@ -505,6 +505,7 @@ pub fn update_state(
     playing: bool,
     title: &str,
     artist: &str,
+    album: &str,
     pos_ms: i64,
     dur_ms: i64,
     shuffle: bool,
@@ -514,6 +515,7 @@ pub fn update_state(
     with_service(|env, class| {
         let title = env.new_string(title)?;
         let artist = env.new_string(artist)?;
+        let album = env.new_string(album)?;
         // The car's "add" button is labelled with where the track would go,
         // so the name rides along with the state rather than having a push
         // of its own - it only ever changes between tracks anyway.
@@ -521,11 +523,12 @@ pub fn update_state(
         env.call_static_method(
             class,
             "updateState",
-            "(ZLjava/lang/String;Ljava/lang/String;JJZLjava/lang/String;Z)V",
+            "(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZLjava/lang/String;Z)V",
             &[
                 JValue::Bool(u8::from(playing)),
                 JValue::Object(&title),
                 JValue::Object(&artist),
+                JValue::Object(&album),
                 JValue::Long(pos_ms),
                 JValue::Long(dur_ms),
                 JValue::Bool(u8::from(shuffle)),

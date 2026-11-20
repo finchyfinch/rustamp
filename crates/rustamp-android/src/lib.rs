@@ -15,6 +15,7 @@
 
 pub mod browser;
 pub mod scan;
+pub mod shuffle;
 pub mod state;
 pub mod tone;
 
@@ -1188,9 +1189,12 @@ mod android {
                 Target::Main(Widget::Next) => player::with_player(|p| p.skip(1)),
                 Target::Main(Widget::Previous) => player::with_player(|p| p.skip(-1)),
                 Target::Main(Widget::Shuffle) => {
+                    // Through `set_shuffle`, which makes the order once
+                    // and keeps it, rather than flipping a flag.
                     let on = player::with_player(|p| {
-                        p.shuffle = !p.shuffle;
-                        p.shuffle
+                        let on = !p.shuffle;
+                        p.set_shuffle(on);
+                        on
                     });
                     log::info!("shuffle {on}");
                 }

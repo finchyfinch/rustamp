@@ -9,6 +9,11 @@
 //! paths is half a megabyte of JSON that goes stale the moment a file moves,
 //! while the folder it was built from is one line and can be walked again.
 //!
+//! The one exception is a shuffle, which is kept in a file of its own beside
+//! this one - see [`crate::shuffle`]. Walking the folder again gives back the
+//! same tracks, but not the same order, and a new order every drive is what
+//! made the same songs come round so often.
+//!
 //! Same shape as the desktop's `config.rs` - serde_json, every field
 //! optional with a default, written through a temporary file - so a state
 //! file from an older build, or one with a hand-edited typo, still loads.

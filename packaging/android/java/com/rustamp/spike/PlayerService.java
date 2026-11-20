@@ -189,6 +189,7 @@ public class PlayerService extends MediaBrowserService {
     private boolean collected;
     private String title = "RustAmp";
     private String artist = "";
+    private String album = "";
     /**
      * The cover published for the current track: its own where it has one,
      * and the placeholder where it has not.
@@ -439,6 +440,7 @@ public class PlayerService extends MediaBrowserService {
             boolean isPlaying,
             String trackTitle,
             String trackArtist,
+            String trackAlbum,
             long posMs,
             long durMs,
             boolean isShuffling,
@@ -451,6 +453,7 @@ public class PlayerService extends MediaBrowserService {
         self.playing = isPlaying;
         self.title = trackTitle == null || trackTitle.isEmpty() ? "RustAmp" : trackTitle;
         self.artist = trackArtist == null ? "" : trackArtist;
+        self.album = trackAlbum == null ? "" : trackAlbum;
         self.shuffle = isShuffling;
         self.collection = collectInto == null || collectInto.isEmpty() ? null : collectInto;
         self.collected = justCollected;
@@ -625,10 +628,13 @@ public class PlayerService extends MediaBrowserService {
 
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(
-                        MediaMetadata.METADATA_KEY_ARTIST,
-                        artist.isEmpty() ? "RustAmp" : artist)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artistOrUnknown())
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, durMs);
+        // Left out rather than sent blank, so a surface that shows the album
+        // draws nothing for an untagged track instead of an empty line.
+        if (!album.isEmpty()) {
+            metadata.putString(MediaMetadata.METADATA_KEY_ALBUM, album);
+        }
         if (artwork != null) {
             // ALBUM_ART is what a car and the lock screen look for; ART is
             // the older key some surfaces still read.
@@ -701,6 +707,19 @@ public class PlayerService extends MediaBrowserService {
                 .build());
     }
 
+    /**
+     * The artist as the car and the notification show it.
+     *
+     * <p>An untagged track used to show "RustAmp" here, which reads as though
+     * the player wrote the song. Saying the artist is unknown is the honest
+     * answer, and the one every other player gives.
+     */
+    private String artistOrUnknown() {
+        return artist.isEmpty() ? UNKNOWN_ARTIST : artist;
+    }
+
+    private static final String UNKNOWN_ARTIST = "Unknown Artist";
+
     private int drawable(String name) {
         return getResources().getIdentifier(name, "drawable", getPackageName());
     }
@@ -744,7 +763,8 @@ public class PlayerService extends MediaBrowserService {
                 // phone gets a full RustAmp when the car started it.
                 .setContentIntent(openAppIntent())
                 .setContentTitle(title)
-                .setContentText(artist.isEmpty() ? "RustAmp" : artist)
+                .setContentText(artistOrUnknown())
+                .setSubText(album.isEmpty() ? null : album)
                 .setLargeIcon(artwork)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .addAction(new Notification.Action.Builder(
