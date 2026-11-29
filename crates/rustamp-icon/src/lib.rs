@@ -2,7 +2,10 @@
 //!
 //! The icon is drawn in code rather than shipped as a file, so there is no
 //! binary asset to keep in step and nothing borrowed from Winamp's artwork:
-//! it is a spectrum-analyser motif in the familiar green-to-red ramp.
+//! a cream lightning bolt on a rounded tile that runs from orange to rust.
+//! The Android launcher icon is the same drawing as a vector, in
+//! `packaging/android/res/drawable/ic_launcher_*.xml`; [`BOLT`] and the
+//! colours below are the source both follow.
 //!
 //! This lives in its own crate because three places need it and one of them
 //! is a build script: the window icon (taskbar and Alt-Tab), the system tray,
@@ -12,92 +15,149 @@
 pub const DEFAULT_SIZE: u32 = 32;
 
 /// Sizes packed into the Windows `.ico`. Windows picks whichever it needs for
-/// the taskbar, Alt-Tab, Explorer's various view modes and the title bar.
-pub const ICO_SIZES: [u32; 6] = [16, 24, 32, 48, 64, 128];
+/// the taskbar, Alt-Tab, Explorer's various view modes and the title bar; 256
+/// is what large desktop icons use on a scaled display.
+pub const ICO_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+
+/// The bolt's outline as fractions of the tile, clockwise from the top left.
+pub const BOLT: [(f32, f32); 7] = [
+    (0.60, 0.08),
+    (0.27, 0.54),
+    (0.47, 0.54),
+    (0.36, 0.92),
+    (0.75, 0.42),
+    (0.55, 0.42),
+    (0.68, 0.08),
+];
+
+/// The tile's colour at its top and bottom edges.
+pub const TILE_TOP: [u8; 3] = [240, 128, 52];
+pub const TILE_BOTTOM: [u8; 3] = [138, 40, 18];
+/// The bolt, its outline, and the shadow it casts down and to the right.
+pub const BOLT_FILL: [u8; 3] = [255, 240, 205];
+pub const BOLT_EDGE: [u8; 3] = [110, 30, 10];
+const SHADOW: [u8; 3] = [40, 10, 0];
+const SHADOW_ALPHA: f32 = 0.59;
+const SHADOW_OFFSET: (f32, f32) = (0.025, 0.03);
+/// Outline width and shadow softness, as fractions of the tile.
+const EDGE_WIDTH: f32 = 1.0 / 64.0;
+const SHADOW_SOFTNESS: f32 = 0.03;
+const CORNER_RADIUS: f32 = 0.2;
 
 /// Draw the icon as RGBA bytes, `size` x `size`, top-down.
 ///
 /// Fully transparent outside the rounded square, so it sits well on any
-/// panel colour.
+/// panel colour. Each pixel is the average of a 4x4 grid of samples, which
+/// keeps the bolt's diagonals smooth down to 16 pixels.
 pub fn rgba(size: u32) -> Vec<u8> {
+    const GRID: u32 = 4;
     let size = size.max(8);
-    let mut px = vec![0u8; (size * size * 4) as usize];
     let s = size as f32;
-    let radius = s * 0.18;
-
-    // Five bars of differing heights, drawn bottom-up.
-    const HEIGHTS: [f32; 5] = [0.45, 0.75, 0.55, 0.9, 0.35];
-    let margin = s * 0.16;
-    let inner = s - margin * 2.0;
-    let bar_pitch = inner / HEIGHTS.len() as f32;
-    let bar_w = bar_pitch * 0.62;
+    let mut px = vec![0u8; (size * size * 4) as usize];
 
     for y in 0..size {
         for x in 0..size {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
+            let mut sum = [0f32; 4];
+            for sy in 0..GRID {
+                for sx in 0..GRID {
+                    // Sample position as a fraction of the tile.
+                    let u = (x as f32 + (sx as f32 + 0.5) / GRID as f32) / s;
+                    let v = (y as f32 + (sy as f32 + 0.5) / GRID as f32) / s;
+                    if let Some(rgb) = sample(u, v, s) {
+                        for c in 0..3 {
+                            sum[c] += rgb[c];
+                        }
+                        sum[3] += 1.0;
+                    }
+                }
+            }
             let i = ((y * size + x) * 4) as usize;
-
-            // Rounded-square background.
-            if !inside_rounded_rect(fx, fy, s, radius) {
-                continue;
+            if sum[3] > 0.0 {
+                for c in 0..3 {
+                    px[i + c] = (sum[c] / sum[3]).round() as u8;
+                }
+                px[i + 3] = (sum[3] / (GRID * GRID) as f32 * 255.0).round() as u8;
             }
-            px[i] = 24;
-            px[i + 1] = 26;
-            px[i + 2] = 34;
-            px[i + 3] = 255;
-
-            // Which bar, if any, is this column part of?
-            let rel = fx - margin;
-            if rel < 0.0 || rel >= inner {
-                continue;
-            }
-            let bar = (rel / bar_pitch) as usize;
-            let within = rel - bar as f32 * bar_pitch;
-            if bar >= HEIGHTS.len() || within > bar_w {
-                continue;
-            }
-            let bar_top = s - margin - inner * HEIGHTS[bar];
-            if fy < bar_top || fy > s - margin {
-                continue;
-            }
-            // Colour by height up the bar: red at the top, green at the base.
-            let t = ((s - margin - fy) / (inner * HEIGHTS[bar])).clamp(0.0, 1.0);
-            let (r, g, b) = ramp(t);
-            px[i] = r;
-            px[i + 1] = g;
-            px[i + 2] = b;
-            px[i + 3] = 255;
         }
     }
     px
 }
 
-fn inside_rounded_rect(x: f32, y: f32, size: f32, radius: f32) -> bool {
-    let cx = x.clamp(radius, size - radius);
-    let cy = y.clamp(radius, size - radius);
+/// The colour at one point of the tile, or `None` outside it.
+fn sample(u: f32, v: f32, size_px: f32) -> Option<[f32; 3]> {
+    if !inside_rounded_rect(u, v, CORNER_RADIUS) {
+        return None;
+    }
+    let mix = |a: [u8; 3], b: [u8; 3], t: f32| -> [f32; 3] {
+        [0, 1, 2].map(|c| a[c] as f32 + (b[c] as f32 - a[c] as f32) * t)
+    };
+    let mut rgb = mix(TILE_TOP, TILE_BOTTOM, v);
+
+    // The shadow: the bolt shifted down and right, softened by averaging a
+    // few offsets around it.
+    let mut shade = 0.0;
+    const TAPS: [f32; 3] = [-1.0, 0.0, 1.0];
+    for dy in TAPS {
+        for dx in TAPS {
+            let su = u - SHADOW_OFFSET.0 + dx * SHADOW_SOFTNESS / 2.0;
+            let sv = v - SHADOW_OFFSET.1 + dy * SHADOW_SOFTNESS / 2.0;
+            if inside_polygon(su, sv, &BOLT) {
+                shade += 1.0;
+            }
+        }
+    }
+    let shade = shade / 9.0 * SHADOW_ALPHA;
+    rgb = [0, 1, 2].map(|c| rgb[c] + (SHADOW[c] as f32 - rgb[c]) * shade);
+
+    if inside_polygon(u, v, &BOLT) {
+        // Keep the outline at least a third of a pixel so it never vanishes.
+        let edge = EDGE_WIDTH.max(0.35 / size_px);
+        let colour = if distance_to_outline(u, v, &BOLT) < edge {
+            BOLT_EDGE
+        } else {
+            BOLT_FILL
+        };
+        rgb = colour.map(|c| c as f32);
+    }
+    Some(rgb)
+}
+
+fn inside_rounded_rect(x: f32, y: f32, radius: f32) -> bool {
+    if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        return false;
+    }
+    let cx = x.clamp(radius, 1.0 - radius);
+    let cy = y.clamp(radius, 1.0 - radius);
     let (dx, dy) = (x - cx, y - cy);
     dx * dx + dy * dy <= radius * radius
 }
 
-/// Green (0.0) through amber to red (1.0), the classic analyser ramp.
-fn ramp(t: f32) -> (u8, u8, u8) {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        let k = t / 0.5;
-        (
-            (40.0 + k * 200.0) as u8,
-            (210.0 - k * 30.0) as u8,
-            (30.0 - k * 20.0) as u8,
-        )
-    } else {
-        let k = (t - 0.5) / 0.5;
-        (
-            (240.0 - k * 5.0) as u8,
-            (180.0 - k * 140.0) as u8,
-            (10.0 + k * 6.0) as u8,
-        )
+/// Even-odd point-in-polygon test.
+fn inside_polygon(x: f32, y: f32, points: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let (xi, yi) = points[i];
+        let (xj, yj) = points[j];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
     }
+    inside
+}
+
+fn distance_to_outline(x: f32, y: f32, points: &[(f32, f32)]) -> f32 {
+    let mut best = f32::MAX;
+    for i in 0..points.len() {
+        let (ax, ay) = points[i];
+        let (bx, by) = points[(i + 1) % points.len()];
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        let (px, py) = (ax + t * dx - x, ay + t * dy - y);
+        best = best.min((px * px + py * py).sqrt());
+    }
+    best
 }
 
 /// Convert RGBA to the ARGB32 big-endian layout StatusNotifierItem wants.
@@ -162,7 +222,7 @@ fn dib(size: u32) -> Vec<u8> {
 
     out.extend_from_slice(&40u32.to_le_bytes()); // header size
     out.extend_from_slice(&(size as i32).to_le_bytes()); // width
-    // Height covers the colour data *and* the mask, so it is doubled.
+                                                         // Height covers the colour data *and* the mask, so it is doubled.
     out.extend_from_slice(&((size * 2) as i32).to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes()); // planes
     out.extend_from_slice(&32u16.to_le_bytes()); // bits per pixel
@@ -222,23 +282,19 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_contains_the_analyser_colour_ramp() {
-        let px = rgba(DEFAULT_SIZE);
-        let mut greens = 0;
-        let mut reds = 0;
-        for p in px.chunks_exact(4) {
-            if p[3] == 0 {
-                continue;
-            }
-            if p[1] > 150 && p[0] < 150 {
-                greens += 1;
-            }
-            if p[0] > 200 && p[1] < 120 {
-                reds += 1;
-            }
-        }
-        assert!(greens > 0, "no green in the icon");
-        assert!(reds > 0, "no red in the icon");
+    fn the_icon_is_an_orange_tile_with_a_cream_bolt() {
+        let size = 128;
+        let px = rgba(size);
+        let at = |u: f32, v: f32| {
+            let i = (((v * size as f32) as u32 * size + (u * size as f32) as u32) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2]]
+        };
+        // Middle of the bolt's upper stroke.
+        let bolt = at(0.58, 0.2);
+        assert!(bolt[0] > 240 && bolt[1] > 220 && bolt[2] > 180, "{bolt:?}");
+        // Plain tile near the top left: orange.
+        let tile = at(0.15, 0.3);
+        assert!(tile[0] > 200 && tile[1] < 140 && tile[2] < 80, "{tile:?}");
     }
 
     #[test]
@@ -277,8 +333,10 @@ mod tests {
         let ico = ico();
         for (i, size) in ICO_SIZES.iter().enumerate() {
             let entry = 6 + i * 16;
-            assert_eq!(ico[entry] as u32, *size, "entry {i} width");
-            assert_eq!(ico[entry + 1] as u32, *size, "entry {i} height");
+            // The directory stores 256 as 0.
+            let stored = if *size >= 256 { 0 } else { *size };
+            assert_eq!(ico[entry] as u32, stored, "entry {i} width");
+            assert_eq!(ico[entry + 1] as u32, stored, "entry {i} height");
             assert_eq!(u16_at(&ico, entry + 6), 32, "entry {i} should be 32-bit");
         }
     }

@@ -1585,7 +1585,10 @@ mod android {
         log::info!("RustAmp spike starting");
 
         let skin = match Skin::from_archive(BUILTIN_SKIN, "base-2.91".into()) {
-            Ok(s) => s,
+            Ok(mut s) => {
+                rustamp_skin::rebrand::rebrand(&mut s);
+                s
+            }
             Err(e) => {
                 log::error!("the compiled-in skin failed to load: {e}");
                 return;

@@ -9,6 +9,7 @@
 //! renderer only ever sees a clean sprite lookup.
 
 pub mod bmp;
+pub mod rebrand;
 pub mod sprites;
 
 use std::collections::HashMap;

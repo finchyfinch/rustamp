@@ -217,8 +217,9 @@ impl App {
     pub fn new() -> App {
         let paths = Paths::discover();
         let config = Config::load(&paths.config());
-        let default_skin = Skin::from_archive(DEFAULT_SKIN, "base".into())
+        let mut default_skin = Skin::from_archive(DEFAULT_SKIN, "base".into())
             .expect("the built-in skin should always load");
+        rustamp_skin::rebrand::rebrand(&mut default_skin);
 
         let mut skin = match &config.skin {
             Some(path) => Skin::load(path).unwrap_or_else(|e| {

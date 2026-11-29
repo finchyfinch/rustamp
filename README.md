@@ -466,7 +466,9 @@ RustAmp's own code is MIT.
 
 `assets/skins/base-2.91.wsz` is Nullsoft's stock Winamp 2.91 skin, included so
 the player looks right out of the box; it is compiled into the binary as the
-default skin. It is not covered by RustAmp's licence, and the other `.wsz`
+default skin, with the WINAMP lettering in its title bars repainted as
+RUSTAMP when it loads (see `crates/rustamp-skin/src/rebrand.rs`; the `.wsz`
+file itself is unchanged). It is not covered by RustAmp's licence, and the other `.wsz`
 files under `assets/skins` and `reference/skins` are third-party skins included
 for testing. If you are redistributing RustAmp commercially, replace the
 bundled skin with one you have the rights to.
