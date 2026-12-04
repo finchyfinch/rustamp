@@ -82,7 +82,11 @@ pub fn parse(data: &[u8]) -> Result<Song> {
     let mut pattern_rows = Vec::with_capacity(order_count);
     let mut pattern_tracks: Vec<Vec<u16>> = Vec::with_capacity(order_count);
     for _ in 0..order_count {
-        let rows = if version >= 14 { r.u16le()? as usize } else { 64 };
+        let rows = if version >= 14 {
+            r.u16le()? as usize
+        } else {
+            64
+        };
         pattern_rows.push(rows.clamp(1, 256));
         let mut tracks = Vec::with_capacity(channels);
         for _ in 0..channels {
@@ -340,7 +344,11 @@ fn translate(command: u8, value: u8, cell: &mut Cell) -> Option<(u8, u8)> {
                 return None;
             }
             let up = value & 0x80 != 0;
-            let magnitude = if up { (-signed) as u8 & 0x0F } else { value & 0x0F };
+            let magnitude = if up {
+                (-signed) as u8 & 0x0F
+            } else {
+                value & 0x0F
+            };
             let nibble = if command == 0x16 { 0xE0 } else { 0xF0 };
             let command = if up {
                 effect::PORTA_UP

@@ -89,7 +89,10 @@ impl Rng {
 /// a playlist that names a track twice - is only kept the first time.
 pub fn without_repeated_paths(tracks: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::with_capacity(tracks.len());
-    tracks.into_iter().filter(|t| seen.insert(t.clone())).collect()
+    tracks
+        .into_iter()
+        .filter(|t| seen.insert(t.clone()))
+        .collect()
 }
 
 /// Make a shuffled order of `tracks`.
@@ -215,7 +218,9 @@ pub fn repeated_songs(
         if Some(path.as_path()) == keep {
             continue;
         }
-        let Some(track) = by_path.get(path.as_path()) else { continue };
+        let Some(track) = by_path.get(path.as_path()) else {
+            continue;
+        };
         let Some(key) = song_key(track) else { continue };
         let lengths = kept.entry(key).or_default();
         if lengths.iter().any(|&l| same_length(l, track.duration)) {
@@ -298,7 +303,9 @@ mod tests {
 
     #[test]
     fn a_shuffle_holds_every_track_exactly_once() {
-        let tracks: Vec<PathBuf> = (0..500).map(|i| PathBuf::from(format!("{i}.mp3"))).collect();
+        let tracks: Vec<PathBuf> = (0..500)
+            .map(|i| PathBuf::from(format!("{i}.mp3")))
+            .collect();
         let order = make(tracks.clone(), None, &mut Rng::seeded(7));
         assert_eq!(order.len(), tracks.len());
         let set: HashSet<_> = order.iter().collect();
@@ -348,9 +355,18 @@ mod tests {
     #[test]
     fn added_tracks_are_mixed_into_what_is_still_to_come() {
         let mut order = paths(&["a", "b", "c", "d"]);
-        let added = merge_into_tail(&mut order, Some(1), paths(&["e", "f", "a"]), &mut Rng::seeded(9));
+        let added = merge_into_tail(
+            &mut order,
+            Some(1),
+            paths(&["e", "f", "a"]),
+            &mut Rng::seeded(9),
+        );
         assert_eq!(added, 2, "a was already there");
-        assert_eq!(&order[..2], &paths(&["a", "b"])[..], "what has played stays put");
+        assert_eq!(
+            &order[..2],
+            &paths(&["a", "b"])[..],
+            "what has played stays put"
+        );
         let rest: HashSet<_> = order[2..].iter().cloned().collect();
         assert_eq!(rest, paths(&["c", "d", "e", "f"]).into_iter().collect());
     }
@@ -365,7 +381,11 @@ mod tests {
         ];
         let order: Vec<PathBuf> = tracks.iter().map(|t| t.path.clone()).collect();
         let drop = repeated_songs(&order, &tracks, None);
-        assert_eq!(drop, paths(&["hits/12.mp3"]), "the live take and the other band stay");
+        assert_eq!(
+            drop,
+            paths(&["hits/12.mp3"]),
+            "the live take and the other band stay"
+        );
     }
 
     #[test]

@@ -11,8 +11,8 @@ use rustamp_ui::layout::{main as L, WINDOW_H, WINDOW_W};
 use rustamp_ui::view::MainView;
 
 fn base_skin() -> Skin {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/skins/base-2.91.wsz");
+    let path: PathBuf =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/skins/base-2.91.wsz");
     Skin::load(&path).expect("the base skin should load")
 }
 
@@ -75,7 +75,11 @@ fn double_size_lights_the_d_and_nothing_else() {
     for p in &changed {
         assert!(inside(L::CLUTTER_D, *p), "{p:?} changed, outside the D");
     }
-    assert_region_shows(&on, L::CLUTTER_D, &sprite_pixels(&skin, sprites::CLUTTER_D_DOWN));
+    assert_region_shows(
+        &on,
+        L::CLUTTER_D,
+        &sprite_pixels(&skin, sprites::CLUTTER_D_DOWN),
+    );
 }
 
 #[test]
@@ -95,7 +99,11 @@ fn always_on_top_lights_the_a_and_nothing_else() {
     for p in &changed {
         assert!(inside(L::CLUTTER_A, *p), "{p:?} changed, outside the A");
     }
-    assert_region_shows(&on, L::CLUTTER_A, &sprite_pixels(&skin, sprites::CLUTTER_A_DOWN));
+    assert_region_shows(
+        &on,
+        L::CLUTTER_A,
+        &sprite_pixels(&skin, sprites::CLUTTER_A_DOWN),
+    );
 }
 
 #[test]

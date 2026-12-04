@@ -232,8 +232,7 @@ impl Skin {
     /// Load from the bytes of a `.wsz`/`.zip` archive.
     pub fn from_archive(bytes: &[u8], name: String) -> Result<Skin, SkinError> {
         let reader = std::io::Cursor::new(bytes);
-        let mut zip =
-            zip::ZipArchive::new(reader).map_err(|e| SkinError::Zip(e.to_string()))?;
+        let mut zip = zip::ZipArchive::new(reader).map_err(|e| SkinError::Zip(e.to_string()))?;
 
         // Collect by lowercased base name so casing and nesting stop mattering.
         let mut files: HashMap<String, Vec<u8>> = HashMap::new();
@@ -521,8 +520,15 @@ mod tests {
         fallback.set_sheet(Sheet::Eqmain, Some(Image::new(275, 315)));
 
         partial.complete_from(&fallback);
-        assert_eq!(partial.sheet(Sheet::Main).unwrap().width, 275, "kept its own");
+        assert_eq!(
+            partial.sheet(Sheet::Main).unwrap().width,
+            275,
+            "kept its own"
+        );
         assert!(partial.has_sheet(Sheet::Eqmain), "borrowed the missing one");
-        assert!(!partial.has_sheet(Sheet::Pledit), "neither skin had this one");
+        assert!(
+            !partial.has_sheet(Sheet::Pledit),
+            "neither skin had this one"
+        );
     }
 }

@@ -50,7 +50,12 @@ impl Source {
         rate: u32,
         channels: usize,
     ) -> Result<Source, DecodeError> {
-        Ok(Source::new(path, Decoder::open_with(path, options)?, rate, channels))
+        Ok(Source::new(
+            path,
+            Decoder::open_with(path, options)?,
+            rate,
+            channels,
+        ))
     }
 
     pub(crate) fn new(path: &Path, decoder: Decoder, rate: u32, channels: usize) -> Source {
@@ -439,7 +444,10 @@ mod tests {
 
     /// A stereo 16-bit WAV of `frames` frames, every sample `value`.
     fn wav(name: &str, frames: usize, value: i16) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("rustamp-pipeline-{}-{name}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "rustamp-pipeline-{}-{name}.wav",
+            std::process::id()
+        ));
         let data_len = (frames * 4) as u32;
         let mut bytes = Vec::with_capacity(44 + data_len as usize);
         bytes.extend_from_slice(b"RIFF");
@@ -493,7 +501,8 @@ mod tests {
             }
             let n = consumer.available().min(scratch.len());
             consumer.pop(&mut scratch[..n]);
-            run.heard.extend(scratch[..n].chunks(2).map(|frame| frame[0]));
+            run.heard
+                .extend(scratch[..n].chunks(2).map(|frame| frame[0]));
             played += (n / 2) as u64;
             while let Some(handoff) = pipeline.heard(played) {
                 run.handoffs.push((handoff.frame, handoff.path));
@@ -512,9 +521,19 @@ mod tests {
         let run = play(&a, Some(b.clone()), Duration::ZERO);
         let _ = (std::fs::remove_file(&a), std::fs::remove_file(&b));
         assert_eq!(run.heard.len(), 5_000, "nothing lost and nothing added");
-        assert!(run.heard[..3_000].iter().all(|s| near(*s, 0.25)), "the first track, whole");
-        assert!(run.heard[3_000..].iter().all(|s| near(*s, -0.25)), "then the second, with no gap");
-        assert_eq!(run.handoffs, vec![(3_000, b)], "the switch lands on the first frame of the second");
+        assert!(
+            run.heard[..3_000].iter().all(|s| near(*s, 0.25)),
+            "the first track, whole"
+        );
+        assert!(
+            run.heard[3_000..].iter().all(|s| near(*s, -0.25)),
+            "then the second, with no gap"
+        );
+        assert_eq!(
+            run.handoffs,
+            vec![(3_000, b)],
+            "the switch lands on the first frame of the second"
+        );
         assert!(run.ended);
         assert!(run.errors.is_empty(), "{:?}", run.errors);
     }
@@ -543,7 +562,10 @@ mod tests {
         // Midway, equal power sums two identical signals to about 0.707.
         let peak = run.heard.iter().copied().fold(0.0f32, f32::max);
         assert!((0.68..0.72).contains(&peak), "peak {peak}");
-        assert!(near(*run.heard.last().unwrap(), 0.5), "ends on the second track alone");
+        assert!(
+            near(*run.heard.last().unwrap(), 0.5),
+            "ends on the second track alone"
+        );
         assert!(near(run.heard[0], 0.5), "starts on the first alone");
         // The display switches where the second track starts to be heard.
         assert_eq!(run.handoffs.len(), 1);
@@ -566,7 +588,10 @@ mod tests {
 
     #[test]
     fn stopping_mid_crossfade_gives_the_next_track_back() {
-        let (a, b) = (wav("stop-xf-a", 20_000, 8_192), wav("stop-xf-b", 20_000, 8_192));
+        let (a, b) = (
+            wav("stop-xf-a", 20_000, 8_192),
+            wav("stop-xf-b", 20_000, 8_192),
+        );
         let options = DecodeOptions::default();
         let mut pipeline = Pipeline::new(RATE, 2);
         pipeline.set_track(Source::open(&a, &options, RATE, 2).unwrap());
@@ -575,7 +600,12 @@ mod tests {
         let mut played = 0;
         let mut took = false;
         for _ in 0..1_000 {
-            let events = pipeline.fill(&mut producer, Some(&b), Duration::from_millis(250), &options);
+            let events = pipeline.fill(
+                &mut producer,
+                Some(&b),
+                Duration::from_millis(250),
+                &options,
+            );
             if events.contains(&Event::TookNext) {
                 took = true;
                 break;
@@ -594,7 +624,10 @@ mod tests {
 
     #[test]
     fn stopping_just_after_a_gapless_switch_reports_the_new_track() {
-        let (a, b) = (wav("stop-gap-a", 3_000, 8_192), wav("stop-gap-b", 20_000, 8_192));
+        let (a, b) = (
+            wav("stop-gap-a", 3_000, 8_192),
+            wav("stop-gap-b", 20_000, 8_192),
+        );
         let options = DecodeOptions::default();
         let mut pipeline = Pipeline::new(RATE, 2);
         pipeline.set_track(Source::open(&a, &options, RATE, 2).unwrap());
@@ -605,7 +638,9 @@ mod tests {
         let flushed = pipeline.flush(0);
         let _ = (std::fs::remove_file(&a), std::fs::remove_file(&b));
         assert_eq!(flushed.next, None);
-        let adopted = flushed.adopted.expect("the second track is the one playing now");
+        let adopted = flushed
+            .adopted
+            .expect("the second track is the one playing now");
         assert_eq!(adopted.path, b);
         assert_eq!(adopted.frame, 3_000);
     }
@@ -642,7 +677,11 @@ mod tests {
         let mut pipeline = Pipeline::new(RATE, 2);
         pipeline.set_track(Source::open(&a, &DecodeOptions::default(), RATE, 2).unwrap());
         let _ = std::fs::remove_file(&a);
-        assert_eq!(pipeline.fade_window(Duration::from_secs(5)), None, "a whole 0.2 s left");
+        assert_eq!(
+            pipeline.fade_window(Duration::from_secs(5)),
+            None,
+            "a whole 0.2 s left"
+        );
         let source = pipeline.current.as_mut().unwrap();
         source.take(4_410); // half of it
         assert!(pipeline.fade_window(Duration::from_secs(5)).is_some());

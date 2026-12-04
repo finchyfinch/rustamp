@@ -360,7 +360,10 @@ mod tests {
     fn clicking_a_row_returns_its_action() {
         let menu = sample();
         // First row starts 1px in for the border.
-        assert_eq!(menu.item_at(1).and_then(|i| menu.action(i)), Some(Action::Play));
+        assert_eq!(
+            menu.item_at(1).and_then(|i| menu.action(i)),
+            Some(Action::Play)
+        );
         let disabled = ITEM_H as i32 + 1 + 1;
         assert_eq!(menu.item_at(disabled), None, "disabled row");
     }
@@ -406,7 +409,9 @@ mod tests {
         let mut canvas = Canvas::new(8, 8);
         submenu_arrow(&mut canvas, 1, 1, 0xFFFF_FFFF);
         let width_of = |row: u32| {
-            (0..8u32).filter(|x| canvas.pixel(*x, row) == 0xFFFF_FFFF).count()
+            (0..8u32)
+                .filter(|x| canvas.pixel(*x, row) == 0xFFFF_FFFF)
+                .count()
         };
         // Widest in the middle, tapering to a point at both ends.
         assert_eq!(width_of(1), 1);

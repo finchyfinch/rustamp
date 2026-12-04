@@ -312,7 +312,11 @@ mod tests {
         assert_eq!(q.peek_next(), Some(0), "repeat all goes round");
         q.set_repeat(RepeatMode::One);
         assert_eq!(q.peek_next(), Some(1), "repeat one plays it again");
-        assert_eq!(queue(0).peek_next(), None, "an empty playlist has nothing next");
+        assert_eq!(
+            queue(0).peek_next(),
+            None,
+            "an empty playlist has nothing next"
+        );
     }
 
     #[test]
@@ -465,7 +469,11 @@ mod tests {
         for _ in 0..100 {
             order.push(q.next(false).unwrap());
         }
-        assert_ne!(order, (0..100).collect::<Vec<_>>(), "order was not shuffled");
+        assert_ne!(
+            order,
+            (0..100).collect::<Vec<_>>(),
+            "order was not shuffled"
+        );
     }
 
     #[test]
@@ -503,7 +511,11 @@ mod tests {
         let mut sorted = second.clone();
         sorted.sort_unstable();
         sorted.dedup();
-        assert_eq!(sorted.len(), 30, "the second pass was not a full permutation");
+        assert_eq!(
+            sorted.len(),
+            30,
+            "the second pass was not a full permutation"
+        );
     }
 
     #[test]

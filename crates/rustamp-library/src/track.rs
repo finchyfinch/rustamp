@@ -185,7 +185,10 @@ pub fn read_cover(path: &Path) -> Option<Vec<u8>> {
         let Some(rank) = COVER_FILE_NAMES.iter().position(|n| *n == stem) else {
             continue;
         };
-        if best.as_ref().map_or(true, |(best_rank, _)| rank < *best_rank) {
+        if best
+            .as_ref()
+            .map_or(true, |(best_rank, _)| rank < *best_rank)
+        {
             best = Some((rank, file));
         }
     }
@@ -452,7 +455,11 @@ pub fn write_tags(path: &Path, fields: &TagFields) -> Result<(), TagError> {
         None => Tag::new(preferred),
     };
 
-    let text = |value: &str| Some(value.trim()).filter(|v| !v.is_empty()).map(str::to_string);
+    let text = |value: &str| {
+        Some(value.trim())
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
     match text(&fields.title) {
         Some(v) => tag.set_title(v),
         None => tag.remove_title(),
@@ -582,7 +589,11 @@ mod tests {
         assert!((secs - 1.0).abs() < 0.01, "length {secs}");
         let kbps = d.bitrate_kbps.expect("a WAV has a bitrate");
         assert!((700..=710).contains(&kbps), "bitrate {kbps}");
-        assert_eq!(d.fields, TagFields::default(), "an untagged file has empty fields");
+        assert_eq!(
+            d.fields,
+            TagFields::default(),
+            "an untagged file has empty fields"
+        );
         assert!(d.writable, "a WAV can take tags");
     }
 
@@ -645,7 +656,11 @@ mod tests {
         let d = read_details(&path);
         let _ = std::fs::remove_file(&path);
         assert_eq!(d.fields, every_field(), "accents and all");
-        assert_eq!(d.duration.map(|d| d.as_secs()), Some(1), "the audio is untouched");
+        assert_eq!(
+            d.duration.map(|d| d.as_secs()),
+            Some(1),
+            "the audio is untouched"
+        );
     }
 
     #[test]
@@ -743,7 +758,11 @@ mod tests {
     fn track_numbers_show_their_total_when_known() {
         assert_eq!(numbered(Some(3), Some(11)).as_deref(), Some("3/11"));
         assert_eq!(numbered(Some(3), None).as_deref(), Some("3"));
-        assert_eq!(numbered(Some(3), Some(0)).as_deref(), Some("3"), "a zero total is unset");
+        assert_eq!(
+            numbered(Some(3), Some(0)).as_deref(),
+            Some("3"),
+            "a zero total is unset"
+        );
         assert_eq!(numbered(None, Some(11)), None);
     }
 
@@ -758,8 +777,7 @@ mod tests {
     /// A folder of its own, so the sidecar lookup is not confused by
     /// whatever else the temp directory happens to hold.
     fn cover_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("rustamp-cover-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustamp-cover-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -780,7 +798,10 @@ mod tests {
         let track = dir.join("track.wav");
         write_wav(&track);
         std::fs::write(dir.join("cover.jpg"), b"not really a jpeg").unwrap();
-        assert_eq!(read_cover(&track).as_deref(), Some(&b"not really a jpeg"[..]));
+        assert_eq!(
+            read_cover(&track).as_deref(),
+            Some(&b"not really a jpeg"[..])
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

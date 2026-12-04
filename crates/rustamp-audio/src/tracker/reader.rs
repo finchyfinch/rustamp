@@ -8,10 +8,7 @@
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadError {
     /// The file ended before the structure did.
-    Truncated {
-        needed: usize,
-        available: usize,
-    },
+    Truncated { needed: usize, available: usize },
     /// The file is not the format we were asked to read.
     NotThisFormat,
     /// Structurally valid but nonsensical, e.g. zero channels.
@@ -22,7 +19,10 @@ impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadError::Truncated { needed, available } => {
-                write!(f, "file ends early: wanted {needed} more bytes, {available} left")
+                write!(
+                    f,
+                    "file ends early: wanted {needed} more bytes, {available} left"
+                )
             }
             ReadError::NotThisFormat => write!(f, "not this format"),
             ReadError::Invalid(what) => write!(f, "malformed module: {what}"),

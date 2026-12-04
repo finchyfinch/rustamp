@@ -258,9 +258,7 @@ mod tests {
 
     fn tone(freq: f32, sample_rate: u32, len: usize) -> Vec<f32> {
         (0..len)
-            .map(|i| {
-                (std::f32::consts::TAU * freq * i as f32 / sample_rate as f32).sin() * 0.25
-            })
+            .map(|i| (std::f32::consts::TAU * freq * i as f32 / sample_rate as f32).sin() * 0.25)
             .collect()
     }
 
@@ -383,7 +381,10 @@ mod tests {
         }
         eq.process(&mut interleaved);
         let right: Vec<f32> = interleaved.iter().skip(1).step_by(2).copied().collect();
-        assert!(right.iter().all(|s| *s == 0.0), "silence leaked between channels");
+        assert!(
+            right.iter().all(|s| *s == 0.0),
+            "silence leaked between channels"
+        );
     }
 
     #[test]

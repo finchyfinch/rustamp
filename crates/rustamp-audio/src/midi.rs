@@ -286,7 +286,10 @@ mod tests {
 
         match MidiDecoder::open(&mid, &sf) {
             Err(DecodeError::Unsupported(message)) => {
-                assert!(message.contains("SoundFont"), "unhelpful message: {message}");
+                assert!(
+                    message.contains("SoundFont"),
+                    "unhelpful message: {message}"
+                );
             }
             Err(other) => panic!("expected an unsupported-format error, got {other}"),
             Ok(_) => panic!("a junk SoundFont was accepted"),

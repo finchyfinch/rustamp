@@ -154,9 +154,11 @@ fn main() {
             }
         }
     }
-    println!("\n{ok} ok, {failed} failed, {silent} silent, of {} files", files.len());
+    println!(
+        "\n{ok} ok, {failed} failed, {silent} silent, of {} files",
+        files.len()
+    );
     if failed > 0 {
         std::process::exit(1);
     }
 }
-

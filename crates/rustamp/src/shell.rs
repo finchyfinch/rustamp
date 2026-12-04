@@ -92,7 +92,13 @@ mod imp {
         // The executable itself, for "Open with".
         let (app, _) = hive.create_subkey(format!("{classes}\\Applications\\rustamp.exe"))?;
         app.set_value("FriendlyAppName", &"RustAmp")?;
-        verb(&app.create_subkey("shell")?.0, "open", "&Play in RustAmp", &play, &icon)?;
+        verb(
+            &app.create_subkey("shell")?.0,
+            "open",
+            "&Play in RustAmp",
+            &play,
+            &icon,
+        )?;
         let (supported, _) = app.create_subkey("SupportedTypes")?;
 
         // What Settings > Default apps lists.
@@ -114,7 +120,13 @@ mod imp {
             let (menu, _) =
                 hive.create_subkey(format!("{classes}\\SystemFileAssociations\\{dot}\\shell"))?;
             verb(&menu, "RustAmp.Play", "Play in RustAmp", &play, &icon)?;
-            verb(&menu, "RustAmp.Enqueue", "Enqueue in RustAmp", &enqueue, &icon)?;
+            verb(
+                &menu,
+                "RustAmp.Enqueue",
+                "Enqueue in RustAmp",
+                &enqueue,
+                &icon,
+            )?;
         }
 
         hive.create_subkey(format!("{}\\RegisteredApplications", root.base))?
@@ -154,7 +166,10 @@ mod imp {
     /// The executable the registered "Play" command runs, if registered.
     pub(super) fn registered_exe_in(root: &Root) -> Option<PathBuf> {
         let key = user_hive()
-            .open_subkey(format!("{}\\{PROG_ID}\\shell\\open\\command", root.classes()))
+            .open_subkey(format!(
+                "{}\\{PROG_ID}\\shell\\open\\command",
+                root.classes()
+            ))
             .ok()?;
         let command: String = key.get_value("").ok()?;
         // `"C:\...\rustamp.exe" "%1"`: the first quoted part.
@@ -260,17 +275,23 @@ mod tests {
         for ext in [".mp3", ".flac", ".ult", ".mid", ".m3u"] {
             let menu = format!("Classes\\SystemFileAssociations\\{ext}\\shell");
             assert_eq!(
-                scratch.string(&format!("{menu}\\RustAmp.Play\\command"), "").as_deref(),
+                scratch
+                    .string(&format!("{menu}\\RustAmp.Play\\command"), "")
+                    .as_deref(),
                 Some(r#""C:\Program Files\Audio Player\rustamp.exe" "%1""#),
                 "{ext}"
             );
             assert_eq!(
-                scratch.string(&format!("{menu}\\RustAmp.Enqueue\\command"), "").as_deref(),
+                scratch
+                    .string(&format!("{menu}\\RustAmp.Enqueue\\command"), "")
+                    .as_deref(),
                 Some(r#""C:\Program Files\Audio Player\rustamp.exe" --enqueue "%1""#),
                 "{ext}"
             );
             assert_eq!(
-                scratch.string(&format!("Classes\\{ext}\\OpenWithProgids"), PROG_ID).as_deref(),
+                scratch
+                    .string(&format!("Classes\\{ext}\\OpenWithProgids"), PROG_ID)
+                    .as_deref(),
                 Some(""),
                 "{ext} should offer RustAmp in Open with"
             );
@@ -282,9 +303,14 @@ mod tests {
         let scratch = Scratch::new("capabilities");
         register_in(&scratch.0, Path::new(EXE)).unwrap();
         let capabilities = scratch.string("RegisteredApplications", "RustAmp").unwrap();
-        assert!(capabilities.ends_with("RustAmp\\Capabilities"), "{capabilities}");
+        assert!(
+            capabilities.ends_with("RustAmp\\Capabilities"),
+            "{capabilities}"
+        );
         assert_eq!(
-            scratch.string("RustAmp\\Capabilities\\FileAssociations", ".ogg").as_deref(),
+            scratch
+                .string("RustAmp\\Capabilities\\FileAssociations", ".ogg")
+                .as_deref(),
             Some(PROG_ID)
         );
         assert_eq!(
@@ -300,8 +326,17 @@ mod tests {
         register_in(&scratch.0, Path::new(EXE)).unwrap();
         unregister_in(&scratch.0).unwrap();
         assert_eq!(registered_exe_in(&scratch.0), None);
-        assert_eq!(scratch.string("Classes\\SystemFileAssociations\\.mp3\\shell\\RustAmp.Play", ""), None);
-        assert_eq!(scratch.string("Classes\\.mp3\\OpenWithProgids", PROG_ID), None);
+        assert_eq!(
+            scratch.string(
+                "Classes\\SystemFileAssociations\\.mp3\\shell\\RustAmp.Play",
+                ""
+            ),
+            None
+        );
+        assert_eq!(
+            scratch.string("Classes\\.mp3\\OpenWithProgids", PROG_ID),
+            None
+        );
         assert_eq!(scratch.string("RegisteredApplications", "RustAmp"), None);
         // Doing it twice is harmless.
         unregister_in(&scratch.0).unwrap();

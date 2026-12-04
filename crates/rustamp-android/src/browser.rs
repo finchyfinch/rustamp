@@ -131,7 +131,10 @@ pub enum Chosen {
 pub fn parse_media_id(root: &Path, id: &str) -> Chosen {
     // The root of the tree, which the car asks for as an empty id.
     if id.is_empty() {
-        return Chosen::Folder { dir: root.to_path_buf(), shuffle: false };
+        return Chosen::Folder {
+            dir: root.to_path_buf(),
+            shuffle: false,
+        };
     }
     if id == ALL_MUSIC_ID {
         return Chosen::AllMusic;
@@ -144,9 +147,7 @@ pub fn parse_media_id(root: &Path, id: &str) -> Chosen {
         // cannot contain one.
         return match rest.rsplit_once('/') {
             Some((name, index)) => match index.parse::<usize>() {
-                Ok(index) => {
-                    Chosen::PlayListAt(rustamp_library::collection::sanitize(name), index)
-                }
+                Ok(index) => Chosen::PlayListAt(rustamp_library::collection::sanitize(name), index),
                 Err(_) => Chosen::Nothing,
             },
             None => Chosen::Nothing,
@@ -183,7 +184,10 @@ pub fn parse_media_id(root: &Path, id: &str) -> Chosen {
         return Chosen::Nothing;
     }
     if path.is_dir() {
-        Chosen::Folder { dir: path, shuffle: false }
+        Chosen::Folder {
+            dir: path,
+            shuffle: false,
+        }
     } else {
         Chosen::Track(path)
     }
@@ -348,7 +352,12 @@ fn folder_lines(root: &Path, dir: &Path) -> Vec<String> {
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| e.label.clone())
                 };
-                Some(format!("{}|{}|{}", if browsable { "B" } else { "P" }, path, title))
+                Some(format!(
+                    "{}|{}|{}",
+                    if browsable { "B" } else { "P" },
+                    path,
+                    title
+                ))
             }),
     );
 
@@ -441,7 +450,10 @@ fn first_tracks(dir: &Path, pick: Option<usize>, depth: u32) -> Vec<PathBuf> {
 /// order and the albums themselves come in a predictable one.
 fn collect_audio(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     if depth > MAX_DEPTH {
-        log::warn!("not descending past {MAX_DEPTH} levels at {}", dir.display());
+        log::warn!(
+            "not descending past {MAX_DEPTH} levels at {}",
+            dir.display()
+        );
         return;
     }
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -502,7 +514,11 @@ impl Browser {
     pub fn at(root: impl Into<PathBuf>, dir: impl Into<PathBuf>) -> Browser {
         let root = root.into();
         let dir = dir.into();
-        let cwd = if dir.starts_with(&root) { dir } else { root.clone() };
+        let cwd = if dir.starts_with(&root) {
+            dir
+        } else {
+            root.clone()
+        };
         let mut b = Browser {
             root,
             cwd,
@@ -575,7 +591,12 @@ impl Browser {
             }
             let is_dir = item.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir {
-                dirs.push(Entry { kind: Kind::Dir, path, label: name, detail: "<DIR>".into() });
+                dirs.push(Entry {
+                    kind: Kind::Dir,
+                    path,
+                    label: name,
+                    detail: "<DIR>".into(),
+                });
             } else if rustamp_audio::is_supported_extension(&path) {
                 // Showing the format rather than a duration keeps opening a
                 // folder instant: a duration would mean reading tags out of
@@ -585,7 +606,12 @@ impl Browser {
                     .and_then(|e| e.to_str())
                     .map(|e| e.to_ascii_uppercase())
                     .unwrap_or_default();
-                files.push(Entry { kind: Kind::Audio, path, label: name, detail });
+                files.push(Entry {
+                    kind: Kind::Audio,
+                    path,
+                    label: name,
+                    detail,
+                });
             } else if rustamp_library::is_playlist_path(&path) {
                 // Collections live in a folder of their own, so this only
                 // shows up where someone went looking for them - but a
@@ -600,7 +626,10 @@ impl Browser {
         }
 
         let by_name = |a: &Entry, b: &Entry| {
-            a.label.to_lowercase().cmp(&b.label.to_lowercase()).then(a.label.cmp(&b.label))
+            a.label
+                .to_lowercase()
+                .cmp(&b.label.to_lowercase())
+                .then(a.label.cmp(&b.label))
         };
         dirs.sort_by(by_name);
         files.sort_by(by_name);
@@ -674,8 +703,8 @@ mod tests {
 
     /// Build a small music tree in a temp directory.
     fn fixture(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir()
-            .join(format!("rustamp-browser-{}-{tag}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rustamp-browser-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Zebra Album")).unwrap();
         std::fs::create_dir_all(root.join("alpha album")).unwrap();
@@ -743,7 +772,11 @@ mod tests {
         let full = audio_paths_under(&root);
         let quick = first_tracks_under(&root, None);
         assert!(!quick.is_empty());
-        assert_eq!(quick, full[..quick.len()], "the short list must be a prefix");
+        assert_eq!(
+            quick,
+            full[..quick.len()],
+            "the short list must be a prefix"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -752,8 +785,8 @@ mod tests {
         // A library of artist folders has nothing loose at the top, so the
         // probe has to go down a level - and step over an artwork-only
         // folder on the way, exactly as the full walk does.
-        let root = std::env::temp_dir()
-            .join(format!("rustamp-browser-{}-quick-deep", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rustamp-browser-{}-quick-deep", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("aa artwork")).unwrap();
         std::fs::write(root.join("aa artwork").join("cover.jpg"), b"x").unwrap();
@@ -762,15 +795,19 @@ mod tests {
 
         let quick = first_tracks_under(&root, None);
         assert_eq!(quick, [root.join("bb artist").join("album").join("01.mp3")]);
-        assert_eq!(quick, audio_paths_under(&root), "still the start of the walk");
+        assert_eq!(
+            quick,
+            audio_paths_under(&root),
+            "still the start of the walk"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_seeded_quick_start_can_open_on_a_different_folder() {
         // Shuffle should not always begin with the same album.
-        let root = std::env::temp_dir()
-            .join(format!("rustamp-browser-{}-quick-seed", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rustamp-browser-{}-quick-seed", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for name in ["a artist", "b artist", "c artist"] {
             std::fs::create_dir_all(root.join(name)).unwrap();
@@ -783,14 +820,20 @@ mod tests {
         let mut folders: Vec<&Path> = picked.iter().map(|p| p.parent().unwrap()).collect();
         folders.sort();
         folders.dedup();
-        assert_eq!(folders.len(), 3, "a seed should reach every folder: {picked:?}");
+        assert_eq!(
+            folders.len(),
+            3,
+            "a seed should reach every folder: {picked:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_quick_start_on_an_empty_library_finds_nothing() {
-        let root = std::env::temp_dir()
-            .join(format!("rustamp-browser-{}-quick-empty", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "rustamp-browser-{}-quick-empty",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("artwork")).unwrap();
         std::fs::write(root.join("artwork").join("cover.jpg"), b"x").unwrap();
@@ -801,8 +844,8 @@ mod tests {
 
     #[test]
     fn a_folder_with_no_music_under_it_queues_nothing() {
-        let root = std::env::temp_dir()
-            .join(format!("rustamp-browser-{}-empty", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("rustamp-browser-{}-empty", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("artwork")).unwrap();
         std::fs::write(root.join("artwork").join("cover.jpg"), b"x").unwrap();
@@ -815,7 +858,10 @@ mod tests {
         let root = fixture("sort");
         let b = Browser::new(&root);
         let labels: Vec<&str> = b.entries().iter().map(|e| e.label.as_str()).collect();
-        assert_eq!(labels, ["alpha album", "Zebra Album", "A-track.FLAC", "b-track.mp3"]);
+        assert_eq!(
+            labels,
+            ["alpha album", "Zebra Album", "A-track.FLAC", "b-track.mp3"]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -838,7 +884,11 @@ mod tests {
             "the root must not offer a way out of Music"
         );
 
-        let zebra = b.entries().iter().position(|e| e.label == "Zebra Album").unwrap();
+        let zebra = b
+            .entries()
+            .iter()
+            .position(|e| e.label == "Zebra Album")
+            .unwrap();
         assert_eq!(b.activate(zebra), Activate::Navigated);
         assert_eq!(b.entries()[0].kind, Kind::Parent);
         assert_eq!(b.entries()[0].label, "..");
@@ -849,7 +899,11 @@ mod tests {
     fn going_up_from_a_subdirectory_returns_to_the_root() {
         let root = fixture("up");
         let mut b = Browser::new(&root);
-        let zebra = b.entries().iter().position(|e| e.label == "Zebra Album").unwrap();
+        let zebra = b
+            .entries()
+            .iter()
+            .position(|e| e.label == "Zebra Album")
+            .unwrap();
         b.activate(zebra);
         assert_eq!(b.cwd(), root.join("Zebra Album"));
         assert_eq!(b.activate(0), Activate::Navigated);
@@ -861,7 +915,11 @@ mod tests {
     fn tapping_a_track_asks_for_it_to_play() {
         let root = fixture("play");
         let mut b = Browser::new(&root);
-        let i = b.entries().iter().position(|e| e.label == "b-track.mp3").unwrap();
+        let i = b
+            .entries()
+            .iter()
+            .position(|e| e.label == "b-track.mp3")
+            .unwrap();
         assert_eq!(b.activate(i), Activate::Play(root.join("b-track.mp3")));
         assert_eq!(b.selected, Some(i));
         let _ = std::fs::remove_dir_all(&root);
@@ -872,7 +930,11 @@ mod tests {
         let root = fixture("title");
         let mut b = Browser::new(&root);
         assert_eq!(b.title(), "Music");
-        let zebra = b.entries().iter().position(|e| e.label == "Zebra Album").unwrap();
+        let zebra = b
+            .entries()
+            .iter()
+            .position(|e| e.label == "Zebra Album")
+            .unwrap();
         b.activate(zebra);
         assert_eq!(b.title(), "Music/Zebra Album");
         let _ = std::fs::remove_dir_all(&root);
@@ -886,7 +948,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&missing);
         let b = Browser::new(&missing);
         assert!(b.entries().is_empty());
-        assert!(b.error.is_some(), "a failed read must be reported, not shown as empty");
+        assert!(
+            b.error.is_some(),
+            "a failed read must be reported, not shown as empty"
+        );
     }
 
     #[test]
@@ -958,11 +1023,15 @@ mod tests {
 
         let lines = browse_lines(&root, "");
         assert!(
-            !lines.iter().any(|l| l.ends_with("|Playlists") && l.starts_with("B|/")),
+            !lines
+                .iter()
+                .any(|l| l.ends_with("|Playlists") && l.starts_with("B|/")),
             "the real folder should not be listed as well: {lines:?}"
         );
         assert!(
-            lines.iter().any(|l| l == &format!("B|{LISTS_ID}|Playlists")),
+            lines
+                .iter()
+                .any(|l| l == &format!("B|{LISTS_ID}|Playlists")),
             "the tab itself must still be there: {lines:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1012,7 +1081,9 @@ mod tests {
         let root = fixture("lists-empty");
         assert_eq!(
             browse_lines(&root, LISTS_ID),
-            [format!("P|{COLLECT_PREFIX}Favourites|Start a Favourites list")]
+            [format!(
+                "P|{COLLECT_PREFIX}Favourites|Start a Favourites list"
+            )]
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1097,7 +1168,10 @@ mod tests {
         // track to open.
         assert_eq!(
             parse_media_id(&root, &format!("rustamp:shuffle:{r}")),
-            Chosen::Folder { dir: root.clone(), shuffle: true }
+            Chosen::Folder {
+                dir: root.clone(),
+                shuffle: true
+            }
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1111,7 +1185,10 @@ mod tests {
         assert_eq!(lines[0], format!("P|rustamp:play:{a}|Play all"));
         assert_eq!(lines[1], format!("P|rustamp:shuffle:{a}|Shuffle all"));
         // Then its contents, by stem rather than filename.
-        assert_eq!(lines[2], format!("P|{}|deep", album.join("deep.ogg").display()));
+        assert_eq!(
+            lines[2],
+            format!("P|{}|deep", album.join("deep.ogg").display())
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1126,12 +1203,18 @@ mod tests {
         let album = root.join("Zebra Album");
         assert_eq!(
             parse_media_id(&root, &album.to_string_lossy()),
-            Chosen::Folder { dir: album, shuffle: false }
+            Chosen::Folder {
+                dir: album,
+                shuffle: false
+            }
         );
         assert_eq!(parse_media_id(&root, ALL_MUSIC_ID), Chosen::AllMusic);
         assert_eq!(
             parse_media_id(&root, ""),
-            Chosen::Folder { dir: root.clone(), shuffle: false },
+            Chosen::Folder {
+                dir: root.clone(),
+                shuffle: false
+            },
             "an empty id is how the car asks for the top of the tree"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1154,8 +1237,11 @@ mod tests {
         let b = Browser::new(&root);
         let track = root.join("b-track.mp3");
         let rows = b.rows(Some(&track));
-        let playing: Vec<&str> =
-            rows.iter().filter(|r| r.playing).map(|r| r.title.as_str()).collect();
+        let playing: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.playing)
+            .map(|r| r.title.as_str())
+            .collect();
         assert_eq!(playing, ["b-track.mp3"]);
         let _ = std::fs::remove_dir_all(&root);
     }

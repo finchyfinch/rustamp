@@ -19,8 +19,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use souvlaki::{
-    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition,
-    PlatformConfig, SeekDirection,
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+    SeekDirection,
 };
 
 /// How far a plain "fast forward" or "rewind" seeks: the same as Winamp's
@@ -128,7 +128,12 @@ fn needs_update(shown: Option<&Shown>, status: Status, position: Duration, now: 
     }
 }
 
-type TrackKey = (Option<String>, Option<String>, Option<String>, Option<Duration>);
+type TrackKey = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<Duration>,
+);
 
 /// RustAmp's place in the system's media session, or a stand-in when there
 /// is none.
@@ -208,7 +213,12 @@ impl Media {
         let Some(controls) = self.controls.as_mut() else {
             return;
         };
-        let track = (now.title.clone(), now.artist.clone(), now.album.clone(), now.duration);
+        let track = (
+            now.title.clone(),
+            now.artist.clone(),
+            now.album.clone(),
+            now.duration,
+        );
         if self.shown_track.as_ref() != Some(&track) {
             let _ = controls.set_metadata(MediaMetadata {
                 title: now.title.as_deref(),
@@ -257,16 +267,32 @@ mod tests {
             (E::Stop, Some(MediaCommand::Stop)),
             (E::Next, Some(MediaCommand::Next)),
             (E::Previous, Some(MediaCommand::Previous)),
-            (E::Seek(SeekDirection::Forward), Some(MediaCommand::SeekBy(5.0))),
-            (E::Seek(SeekDirection::Backward), Some(MediaCommand::SeekBy(-5.0))),
-            (E::SeekBy(SeekDirection::Backward, secs(10)), Some(MediaCommand::SeekBy(-10.0))),
-            (E::SetPosition(MediaPosition(secs(42))), Some(MediaCommand::SeekTo(secs(42)))),
+            (
+                E::Seek(SeekDirection::Forward),
+                Some(MediaCommand::SeekBy(5.0)),
+            ),
+            (
+                E::Seek(SeekDirection::Backward),
+                Some(MediaCommand::SeekBy(-5.0)),
+            ),
+            (
+                E::SeekBy(SeekDirection::Backward, secs(10)),
+                Some(MediaCommand::SeekBy(-10.0)),
+            ),
+            (
+                E::SetPosition(MediaPosition(secs(42))),
+                Some(MediaCommand::SeekTo(secs(42))),
+            ),
             (E::Raise, Some(MediaCommand::Raise)),
             (E::Quit, Some(MediaCommand::Quit)),
             (E::SetVolume(0.5), None),
             (E::OpenUri("file:///x.mp3".into()), None),
         ] {
-            assert_eq!(MediaCommand::from_event(event.clone()), command, "{event:?}");
+            assert_eq!(
+                MediaCommand::from_event(event.clone()),
+                command,
+                "{event:?}"
+            );
         }
     }
 
@@ -279,8 +305,14 @@ mod tests {
             position: secs(10),
             at: t0,
         };
-        assert!(needs_update(Some(&shown), Status::Paused, secs(10), t0), "paused");
-        assert!(needs_update(Some(&shown), Status::Stopped, secs(0), t0), "stopped");
+        assert!(
+            needs_update(Some(&shown), Status::Paused, secs(10), t0),
+            "paused"
+        );
+        assert!(
+            needs_update(Some(&shown), Status::Stopped, secs(0), t0),
+            "stopped"
+        );
     }
 
     #[test]
@@ -292,9 +324,18 @@ mod tests {
             at: t0,
         };
         let later = t0 + secs(3);
-        assert!(!needs_update(Some(&shown), Status::Playing, secs(13), later), "just running on");
-        assert!(needs_update(Some(&shown), Status::Playing, secs(60), later), "a seek forward");
-        assert!(needs_update(Some(&shown), Status::Playing, secs(2), later), "a seek back");
+        assert!(
+            !needs_update(Some(&shown), Status::Playing, secs(13), later),
+            "just running on"
+        );
+        assert!(
+            needs_update(Some(&shown), Status::Playing, secs(60), later),
+            "a seek forward"
+        );
+        assert!(
+            needs_update(Some(&shown), Status::Playing, secs(2), later),
+            "a seek back"
+        );
     }
 
     #[test]
@@ -305,7 +346,12 @@ mod tests {
             position: secs(10),
             at: t0,
         };
-        assert!(!needs_update(Some(&shown), Status::Paused, secs(10), t0 + secs(30)));
+        assert!(!needs_update(
+            Some(&shown),
+            Status::Paused,
+            secs(10),
+            t0 + secs(30)
+        ));
     }
 
     #[cfg(target_os = "windows")]

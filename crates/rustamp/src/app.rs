@@ -11,8 +11,8 @@ use rustamp_library::playlist::{is_playlist_path, PlaylistFormat};
 use rustamp_library::{Library, PlayQueue, Playlist, RepeatMode, Scan, ScanEvent, Track};
 use rustamp_skin::Skin;
 use rustamp_ui::canvas::{Canvas, Rect};
-use rustamp_ui::view::{PlaylistRow, Transport, VisKind, Widget};
 use rustamp_ui::milk::{Audio, Visualiser};
+use rustamp_ui::view::{PlaylistRow, Transport, VisKind, Widget};
 use rustamp_ui::window::{FreeWindow, SkinWindow, Windowing};
 use rustamp_ui::{draw, hit, layout, snap, EqView, MainView, PlaylistLayout, PlaylistView};
 use winit::application::ApplicationHandler;
@@ -22,7 +22,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorIcon, WindowId};
 
-use crate::config::{BarSetting, Config, PaletteSetting, Paths, RepeatSetting, ScopeSetting, VisSetting};
+use crate::config::{
+    BarSetting, Config, PaletteSetting, Paths, RepeatSetting, ScopeSetting, VisSetting,
+};
 use crate::info::{self, EditKey, InfoPanel, Outcome};
 use crate::instance::{Instance, Request};
 use crate::media::{Media, MediaCommand, NowPlaying, Status as MediaStatus};
@@ -61,14 +63,35 @@ const CROSSFADE_CHOICES: [u32; 5] = [1, 2, 3, 5, 8];
 /// Ten-band presets, matching the names Winamp shipped.
 const EQ_PRESETS: &[(&str, [f32; 10])] = &[
     ("Flat", [0.0; 10]),
-    ("Rock", [6.0, 4.0, -2.0, -4.0, -1.0, 2.0, 5.0, 7.0, 7.0, 7.0]),
-    ("Pop", [-1.0, 2.0, 4.0, 5.0, 3.0, 0.0, -1.0, -1.0, -1.0, -1.0]),
+    (
+        "Rock",
+        [6.0, 4.0, -2.0, -4.0, -1.0, 2.0, 5.0, 7.0, 7.0, 7.0],
+    ),
+    (
+        "Pop",
+        [-1.0, 2.0, 4.0, 5.0, 3.0, 0.0, -1.0, -1.0, -1.0, -1.0],
+    ),
     ("Jazz", [4.0, 3.0, 1.0, 2.0, -1.0, -1.0, 0.0, 1.0, 3.0, 4.0]),
-    ("Classical", [5.0, 4.0, 3.0, 2.0, -1.0, -1.0, 0.0, 2.0, 3.0, 4.0]),
-    ("Dance", [7.0, 6.0, 2.0, 0.0, 0.0, -3.0, -4.0, -4.0, 0.0, 0.0]),
-    ("Bass boost", [9.0, 7.0, 5.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    ("Treble boost", [0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5.0, 7.0, 8.0, 9.0]),
-    ("Vocal", [-2.0, -1.0, 2.0, 5.0, 6.0, 5.0, 3.0, 0.0, -1.0, -2.0]),
+    (
+        "Classical",
+        [5.0, 4.0, 3.0, 2.0, -1.0, -1.0, 0.0, 2.0, 3.0, 4.0],
+    ),
+    (
+        "Dance",
+        [7.0, 6.0, 2.0, 0.0, 0.0, -3.0, -4.0, -4.0, 0.0, 0.0],
+    ),
+    (
+        "Bass boost",
+        [9.0, 7.0, 5.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    ),
+    (
+        "Treble boost",
+        [0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5.0, 7.0, 8.0, 9.0],
+    ),
+    (
+        "Vocal",
+        [-2.0, -1.0, 2.0, 5.0, 6.0, 5.0, 3.0, 0.0, -1.0, -2.0],
+    ),
 ];
 
 /// What a mouse drag is currently doing.
@@ -87,7 +110,10 @@ enum Drag {
     EqBand(usize),
     EqPreamp,
     PlaylistScroll,
-    PlaylistResize { grab: (i32, i32), origin: (u32, u32) },
+    PlaylistResize {
+        grab: (i32, i32),
+        origin: (u32, u32),
+    },
     /// Dragging the selected playlist rows to a new place. `anchor` is the
     /// pressed row, followed as the block moves; `collapse` narrows the
     /// selection to it if the button comes up without a drag; `y` is the
@@ -99,7 +125,10 @@ enum Drag {
         y: i32,
     },
     /// A button held down; the action fires on release if still inside.
-    Button { window: Which, widget: Widget },
+    Button {
+        window: Which,
+        widget: Widget,
+    },
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -143,7 +172,10 @@ impl InfoWindow {
     /// the right two letters even at 3x.
     fn skin_point(&self) -> (f32, f32) {
         let scale = self.window.scale().max(1) as f64;
-        ((self.cursor.x / scale) as f32, (self.cursor.y / scale) as f32)
+        (
+            (self.cursor.x / scale) as f32,
+            (self.cursor.y / scale) as f32,
+        )
     }
 }
 
@@ -251,10 +283,8 @@ impl App {
         queue.set_shuffle(config.shuffle);
         queue.set_repeat(config.repeat.into());
 
-        let pl_layout = PlaylistLayout::snap(
-            config.playlist_window.width,
-            config.playlist_window.height,
-        );
+        let pl_layout =
+            PlaylistLayout::snap(config.playlist_window.width, config.playlist_window.height);
 
         let main_view = MainView {
             volume: config.volume,
@@ -517,7 +547,10 @@ impl App {
         let (position, width, height) = match self.config.vis_window {
             Some(p) => (Some((p.x, p.y)), p.width, p.height),
             None => {
-                let factor = self.main.as_ref().map_or(1.0, |w| w.window().scale_factor());
+                let factor = self
+                    .main
+                    .as_ref()
+                    .map_or(1.0, |w| w.window().scale_factor());
                 (None, (640.0 * factor) as u32, (360.0 * factor) as u32)
             }
         };
@@ -557,7 +590,12 @@ impl App {
 
     fn remember_vis_window(&mut self, vw: &VisWindow) {
         if let Some((x, y, width, height)) = vw.window.placement() {
-            self.config.vis_window = Some(crate::config::VisPlacement { x, y, width, height });
+            self.config.vis_window = Some(crate::config::VisPlacement {
+                x,
+                y,
+                width,
+                height,
+            });
         }
         self.config.vis_preset = Some(vw.vis.preset_name().to_string());
     }
@@ -572,7 +610,9 @@ impl App {
                 button: MouseButton::Left,
                 ..
             } => {
-                let Some(vw) = self.vis_window.as_mut() else { return };
+                let Some(vw) = self.vis_window.as_mut() else {
+                    return;
+                };
                 let double = vw.last_click.is_some_and(|at| at.elapsed() <= DOUBLE_CLICK);
                 vw.last_click = if double { None } else { Some(Instant::now()) };
                 if double {
@@ -582,7 +622,9 @@ impl App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let alt = self.modifiers.alt_key();
                 let shift = self.modifiers.shift_key();
-                let Some(vw) = self.vis_window.as_mut() else { return };
+                let Some(vw) = self.vis_window.as_mut() else {
+                    return;
+                };
                 match event.logical_key.as_ref() {
                     Key::Named(NamedKey::Escape) => {
                         if vw.window.is_fullscreen() {
@@ -689,7 +731,10 @@ impl App {
 
     /// What the system's media controls should show.
     fn media_now_playing(&self) -> NowPlaying {
-        let track = self.queue.current().and_then(|i| self.playlist.tracks.get(i));
+        let track = self
+            .queue
+            .current()
+            .and_then(|i| self.playlist.tracks.get(i));
         NowPlaying {
             title: track.map(|t| t.title.clone().unwrap_or_else(|| t.display_title())),
             artist: track.and_then(|t| t.artist.clone()),
@@ -809,7 +854,10 @@ impl App {
         let (w, h) = menu.size();
         // Keep the menu on screen when it is opened near an edge.
         let (x, y) = self.clamp_to_monitor(at, w, h);
-        match self.windowing.create(event_loop, "", w, h, Some((x, y)), true) {
+        match self
+            .windowing
+            .create(event_loop, "", w, h, Some((x, y)), true)
+        {
             Ok(window) => {
                 self.menu = Some(MenuWindow {
                     window,
@@ -834,8 +882,12 @@ impl App {
         };
         let position = monitor.position();
         let size = monitor.size();
-        let x = at.0.min(position.x + size.width as i32 - pw).max(position.x);
-        let y = at.1.min(position.y + size.height as i32 - ph).max(position.y);
+        let x =
+            at.0.min(position.x + size.width as i32 - pw)
+                .max(position.x);
+        let y =
+            at.1.min(position.y + size.height as i32 - ph)
+                .max(position.y);
         (x, y)
     }
 
@@ -1023,8 +1075,7 @@ impl App {
                 return; // keep the new menu open
             }
             Action::Play => {
-                if self.engine.state() == PlaybackState::Stopped && self.queue.current().is_none()
-                {
+                if self.engine.state() == PlaybackState::Stopped && self.queue.current().is_none() {
                     self.advance(true);
                 } else {
                     self.engine.play();
@@ -1205,9 +1256,7 @@ impl App {
                 self.eq_view.preamp_db = 0.0;
                 self.push_eq();
             }
-            Action::About => {
-                self.set_status("RustAmp — a cross-platform Winamp 2 in Rust".into())
-            }
+            Action::About => self.set_status("RustAmp — a cross-platform Winamp 2 in Rust".into()),
             Action::Exit => {
                 self.quit = true;
                 event_loop.exit();
@@ -1569,8 +1618,10 @@ impl App {
                     self.status = Some((format!("Scanning {}", path.display()), Instant::now()));
                 }
                 ScanEvent::Progress { found, read } => {
-                    self.status =
-                        Some((format!("Scanning: {found} found, {read} read"), Instant::now()));
+                    self.status = Some((
+                        format!("Scanning: {found} found, {read} read"),
+                        Instant::now(),
+                    ));
                 }
                 ScanEvent::Done(result) => {
                     done = Some(result);
@@ -1610,12 +1661,10 @@ impl App {
                 Item::submenu("Visualization", MenuId::Visualization),
                 Item::separator(),
                 Item::new("Equalizer", Action::ToggleEqualizer).checked(self.eq.is_some()),
-                Item::new("Playlist editor", Action::TogglePlaylist)
-                    .checked(self.pl.is_some()),
+                Item::new("Playlist editor", Action::TogglePlaylist).checked(self.pl.is_some()),
                 Item::new("Always on top", Action::ToggleAlwaysOnTop)
                     .checked(self.config.always_on_top),
-                Item::new("Double size", Action::ToggleDoubleSize)
-                    .checked(self.config.double_size),
+                Item::new("Double size", Action::ToggleDoubleSize).checked(self.config.double_size),
                 Item::new("Show tray icon", Action::ToggleTray)
                     .checked(self.config.tray_enabled && self.tray_is_active()),
                 Item::new("Minimise to tray", Action::ToggleMinimizeToTray)
@@ -1735,9 +1784,8 @@ impl App {
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or_default();
                         let checked = self.config.skin.as_deref() == Some(path.as_path());
-                        items.push(
-                            Item::new(name, Action::SelectSkin(Some(path))).checked(checked),
-                        );
+                        items
+                            .push(Item::new(name, Action::SelectSkin(Some(path))).checked(checked));
                         found = true;
                     }
                 }
@@ -1807,8 +1855,7 @@ impl App {
                 Item::new("Lines", Action::SetVisPalette(PaletteSetting::Lines))
                     .checked(self.config.vis_palette == PaletteSetting::Lines),
                 Item::separator(),
-                Item::new("Peak markers", Action::ToggleVisPeaks)
-                    .checked(self.config.vis_peaks),
+                Item::new("Peak markers", Action::ToggleVisPeaks).checked(self.config.vis_peaks),
             ],
             MenuId::ScopeStyle => vec![
                 Item::new("Dot", Action::SetVisScope(ScopeSetting::Dot))
@@ -1838,8 +1885,7 @@ impl App {
                     .enabled(!self.selection.is_empty()),
                 Item::new("Crop to selection", Action::CropToSelection)
                     .enabled(!self.selection.is_empty()),
-                Item::new("Remove all", Action::RemoveAll)
-                    .enabled(!self.playlist.is_empty()),
+                Item::new("Remove all", Action::RemoveAll).enabled(!self.playlist.is_empty()),
             ],
             MenuId::PlaylistSelect => vec![
                 Item::new("Select all", Action::SelectAll),
@@ -2015,7 +2061,8 @@ impl App {
         // would be 576 samples a frame for nothing.
         vis.wave.clear();
         if kind == VisKind::Oscilloscope {
-            vis.wave.extend_from_slice(&self.analyzer.waveform()[..WINDOW_LEN]);
+            vis.wave
+                .extend_from_slice(&self.analyzer.waveform()[..WINDOW_LEN]);
         }
         self.pl_view.vis = self.main_view.vis.clone();
 
@@ -2167,11 +2214,7 @@ impl App {
 
     /// Snapshot window geometry into the config.
     fn capture_placements(&mut self) {
-        for (which, placement) in [
-            (Which::Main, 0usize),
-            (Which::Eq, 1),
-            (Which::Playlist, 2),
-        ] {
+        for (which, placement) in [(Which::Main, 0usize), (Which::Eq, 1), (Which::Playlist, 2)] {
             let Some(window) = self.window(which) else {
                 continue;
             };
@@ -2247,9 +2290,7 @@ impl App {
         let widget = match which {
             Which::Main => hit::main_window(x, y, self.main_view.shaded),
             Which::Eq => hit::eq_window(x, y, self.eq_view.shaded),
-            Which::Playlist => {
-                hit::playlist_window(self.pl_layout, x, y, self.pl_view.shaded)
-            }
+            Which::Playlist => hit::playlist_window(self.pl_layout, x, y, self.pl_view.shaded),
         };
         let Some(widget) = widget else { return };
 
@@ -2352,7 +2393,10 @@ impl App {
                     .unwrap_or((100, 100));
                 self.open_menu(event_loop, MenuId::EqPresets, at);
             }
-            Widget::PlAdd | Widget::PlRemove | Widget::PlSelect | Widget::PlMisc
+            Widget::PlAdd
+            | Widget::PlRemove
+            | Widget::PlSelect
+            | Widget::PlMisc
             | Widget::PlList2 => {
                 self.open_playlist_menu(event_loop, widget);
             }
@@ -2425,9 +2469,12 @@ impl App {
         // decoder that plays them. Opening one is quick, and it is only done
         // for files the tag reader could not read.
         let stream = if details.format.is_none() {
-            rustamp_audio::decode::Decoder::open_with(&path, &decode_options(&self.paths, &self.config))
-                .ok()
-                .map(|decoder| decoder.info().clone())
+            rustamp_audio::decode::Decoder::open_with(
+                &path,
+                &decode_options(&self.paths, &self.config),
+            )
+            .ok()
+            .map(|decoder| decoder.info().clone())
         } else {
             None
         };
@@ -2442,7 +2489,10 @@ impl App {
             })
             .unwrap_or((100, 100));
         let (x, y) = self.clamp_to_monitor(at, w, h);
-        match self.windowing.create(event_loop, "", w, h, Some((x, y)), true) {
+        match self
+            .windowing
+            .create(event_loop, "", w, h, Some((x, y)), true)
+        {
             Ok(window) => {
                 self.info = Some(InfoWindow {
                     window,
@@ -2485,7 +2535,10 @@ impl App {
             .filter_map(|which| self.window(which).map(|w| (which, w.frame())))
             .collect();
 
-        for window in [&mut self.main, &mut self.eq, &mut self.pl].into_iter().flatten() {
+        for window in [&mut self.main, &mut self.eq, &mut self.pl]
+            .into_iter()
+            .flatten()
+        {
             window.set_zoom(zoom);
         }
         let Some(main) = self.main.as_ref() else {
@@ -2665,9 +2718,7 @@ impl App {
             let still_over = match window {
                 Which::Main => hit::main_window(x, y, self.main_view.shaded),
                 Which::Eq => hit::eq_window(x, y, self.eq_view.shaded),
-                Which::Playlist => {
-                    hit::playlist_window(self.pl_layout, x, y, self.pl_view.shaded)
-                }
+                Which::Playlist => hit::playlist_window(self.pl_layout, x, y, self.pl_view.shaded),
             } == Some(widget);
             if still_over {
                 self.activate(event_loop, window, widget);
@@ -2741,9 +2792,7 @@ impl App {
                 4 => self.advance(true),
                 _ => {}
             },
-            Widget::ClutterAlwaysOnTop => {
-                self.apply_action(event_loop, Action::ToggleAlwaysOnTop)
-            }
+            Widget::ClutterAlwaysOnTop => self.apply_action(event_loop, Action::ToggleAlwaysOnTop),
             Widget::ClutterDoubleSize => self.set_double_size(!self.config.double_size),
             Widget::ClutterInfo => self.open_file_info(event_loop, self.info_target(false)),
             _ => {}
@@ -2754,7 +2803,8 @@ impl App {
         let Some(duration) = self.engine.duration() else {
             return;
         };
-        let fraction = layout::slider_fraction(x, layout::main::POSITION, layout::main::POSITION_TRAVEL, 29);
+        let fraction =
+            layout::slider_fraction(x, layout::main::POSITION, layout::main::POSITION_TRAVEL, 29);
         self.engine.seek(duration.as_secs_f64() * fraction as f64);
     }
 
@@ -2839,7 +2889,11 @@ impl App {
         if range {
             // Shift-click extends from the most recently clicked row.
             let anchor = self.selection.iter().copied().min().unwrap_or(row);
-            let (from, to) = if anchor <= row { (anchor, row) } else { (row, anchor) };
+            let (from, to) = if anchor <= row {
+                (anchor, row)
+            } else {
+                (row, anchor)
+            };
             self.selection = (from..=to).collect();
         } else if additive {
             // Ctrl-click toggles one row without disturbing the rest.
@@ -2877,7 +2931,12 @@ impl App {
         // Past the ends, the target is the first or last row showing; the
         // scrolling above brings the rest into reach.
         let (mut anchor, mut moved) = (anchor, moved);
-        let target = row_under(self.pl_layout, y.clamp(list.y, bottom - 1), self.pl_scroll, len);
+        let target = row_under(
+            self.pl_layout,
+            y.clamp(list.y, bottom - 1),
+            self.pl_scroll,
+            len,
+        );
         if let Some(target) = target {
             let rows: Vec<usize> = self.selection.iter().copied().collect();
             let delta = target as isize - anchor as isize;
@@ -3151,7 +3210,10 @@ fn rescale_docked(
         .map(|(which, frame)| {
             (
                 which,
-                (main.x + scale(frame.x - main.x), main.y + scale(frame.y - main.y)),
+                (
+                    main.x + scale(frame.x - main.x),
+                    main.y + scale(frame.y - main.y),
+                ),
             )
         })
         .collect()
@@ -3177,7 +3239,10 @@ fn bounding(rects: &[Rect]) -> Rect {
 /// fit keeps its top-left corner on screen, where the title bar is.
 fn nudge_onto(bounds: Rect, screen: Rect) -> (i32, i32) {
     let x = bounds.x.min(screen.right() - bounds.w as i32).max(screen.x);
-    let y = bounds.y.min(screen.bottom() - bounds.h as i32).max(screen.y);
+    let y = bounds
+        .y
+        .min(screen.bottom() - bounds.h as i32)
+        .max(screen.y);
     (x - bounds.x, y - bounds.y)
 }
 
@@ -3192,7 +3257,9 @@ impl ApplicationHandler for App {
         }
         // Explorer's menus name the executable; if RustAmp has been moved
         // since they were added, point them at where it is now.
-        if let (Some(registered), Ok(exe)) = (crate::shell::registered_exe(), std::env::current_exe()) {
+        if let (Some(registered), Ok(exe)) =
+            (crate::shell::registered_exe(), std::env::current_exe())
+        {
             if registered != exe && crate::shell::register(&exe).is_err() {
                 self.set_status("Could not update Explorer menus".into());
             }
@@ -3360,7 +3427,11 @@ impl ApplicationHandler for App {
         if !self.windows_hidden {
             self.render_all();
         }
-        let frame = if self.vis_window.is_some() { VIS_FRAME } else { FRAME };
+        let frame = if self.vis_window.is_some() {
+            VIS_FRAME
+        } else {
+            FRAME
+        };
         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + frame));
     }
 
@@ -3655,7 +3726,11 @@ mod tests {
         assert_eq!(row_under(layout, top, 0, 50), Some(0));
         assert_eq!(row_under(layout, top + h - 1, 0, 50), Some(0));
         assert_eq!(row_under(layout, top + h, 0, 50), Some(1));
-        assert_eq!(row_under(layout, top + 2 * h, 10, 50), Some(12), "counts from the scroll");
+        assert_eq!(
+            row_under(layout, top + 2 * h, 10, 50),
+            Some(12),
+            "counts from the scroll"
+        );
     }
 
     #[test]
@@ -3682,7 +3757,10 @@ mod tests {
     fn halving_puts_a_doubled_stack_back_exactly() {
         let main = Rect::new(100, 100, 550, 232);
         let eq = (Which::Eq, Rect::new(100, 332, 550, 232));
-        assert_eq!(rescale_docked(main, &[eq], 2, 1), vec![(Which::Eq, (100, 216))]);
+        assert_eq!(
+            rescale_docked(main, &[eq], 2, 1),
+            vec![(Which::Eq, (100, 216))]
+        );
     }
 
     #[test]
@@ -3701,7 +3779,10 @@ mod tests {
     fn a_window_docked_to_the_left_moves_further_left() {
         let main = Rect::new(400, 300, 275, 116);
         let pl = (Which::Playlist, Rect::new(125, 300, 275, 116));
-        assert_eq!(rescale_docked(main, &[pl], 1, 2), vec![(Which::Playlist, (-150, 300))]);
+        assert_eq!(
+            rescale_docked(main, &[pl], 1, 2),
+            vec![(Which::Playlist, (-150, 300))]
+        );
     }
 
     #[test]
@@ -3721,15 +3802,26 @@ mod tests {
     #[test]
     fn a_group_grown_past_the_screen_edge_is_nudged_back() {
         let screen = Rect::new(0, 0, 1920, 1080);
-        assert_eq!(nudge_onto(Rect::new(1500, 900, 550, 464), screen), (-130, -284));
-        assert_eq!(nudge_onto(Rect::new(10, 10, 550, 464), screen), (0, 0), "already fits");
+        assert_eq!(
+            nudge_onto(Rect::new(1500, 900, 550, 464), screen),
+            (-130, -284)
+        );
+        assert_eq!(
+            nudge_onto(Rect::new(10, 10, 550, 464), screen),
+            (0, 0),
+            "already fits"
+        );
         // Too wide to fit at all: keep the title bar reachable.
         assert_eq!(nudge_onto(Rect::new(-50, 20, 3000, 200), screen), (50, 0));
         // A second monitor to the left has negative coordinates; this group
         // has grown 150px past its right-hand edge, onto the main display.
         let left = Rect::new(-1920, 0, 1920, 1080);
         assert_eq!(nudge_onto(Rect::new(-400, 10, 550, 232), left), (-150, 0));
-        assert_eq!(nudge_onto(Rect::new(-600, 10, 550, 232), left), (0, 0), "fits");
+        assert_eq!(
+            nudge_onto(Rect::new(-600, 10, 550, 232), left),
+            (0, 0),
+            "fits"
+        );
     }
 
     #[test]

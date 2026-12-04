@@ -92,7 +92,10 @@ mod tests {
             .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
             .max()
             .unwrap_or(0);
-        assert!(loudest > 10_000, "sweep is too quiet to hear: peak {loudest}");
+        assert!(
+            loudest > 10_000,
+            "sweep is too quiet to hear: peak {loudest}"
+        );
 
         let _ = std::fs::remove_file(&path);
     }

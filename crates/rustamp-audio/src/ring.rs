@@ -77,7 +77,9 @@ impl Producer {
             buf[..n - first].copy_from_slice(&samples[first..n]);
         }
         // Release so the consumer's acquire sees the samples above.
-        self.inner.write.store(write.wrapping_add(n), Ordering::Release);
+        self.inner
+            .write
+            .store(write.wrapping_add(n), Ordering::Release);
         n
     }
 
@@ -113,7 +115,9 @@ impl Consumer {
         }
         // Underrun: pad with silence rather than repeating stale samples.
         out[n..].fill(0.0);
-        self.inner.read.store(read.wrapping_add(n), Ordering::Release);
+        self.inner
+            .read
+            .store(read.wrapping_add(n), Ordering::Release);
         n
     }
 }
@@ -180,9 +184,7 @@ mod tests {
         let writer = std::thread::spawn(move || {
             let mut next = 0usize;
             while next < TOTAL {
-                let block: Vec<f32> = (next..(next + 97).min(TOTAL))
-                    .map(|i| i as f32)
-                    .collect();
+                let block: Vec<f32> = (next..(next + 97).min(TOTAL)).map(|i| i as f32).collect();
                 let mut written = 0;
                 while written < block.len() {
                     written += p.push(&block[written..]);

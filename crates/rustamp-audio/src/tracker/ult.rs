@@ -74,7 +74,11 @@ pub fn parse(data: &[u8]) -> Result<Song> {
             channel_pan.push((pan << 4) | 8);
         } else {
             // Earlier versions use the Amiga LRRL layout.
-            channel_pan.push(if chn % 4 == 0 || chn % 4 == 3 { 48 } else { 208 });
+            channel_pan.push(if chn % 4 == 0 || chn % 4 == 3 {
+                48
+            } else {
+                208
+            });
         }
     }
 
@@ -283,7 +287,11 @@ fn translate(command: u8, param: u8, version: u8) -> Effect {
         0x09 => Some((effect::SAMPLE_OFFSET, param.saturating_mul(4))),
         0x0A => {
             // Only one direction at a time.
-            let param = if param & 0xF0 != 0 { param & 0xF0 } else { param & 0x0F };
+            let param = if param & 0xF0 != 0 {
+                param & 0xF0
+            } else {
+                param & 0x0F
+            };
             Some((effect::VOLUME_SLIDE, param))
         }
         0x0B => Some((effect::SET_PANNING, (param & 0x0F) * 0x11)),

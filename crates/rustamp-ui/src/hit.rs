@@ -71,7 +71,10 @@ pub fn main_window(x: i32, y: i32, shaded: bool) -> Option<Widget> {
 /// What was clicked in the equalizer window.
 pub fn eq_window(x: i32, y: i32, shaded: bool) -> Option<Widget> {
     use layout::eq as L;
-    for (rect, widget) in [(L::BTN_CLOSE, Widget::EqClose), (L::BTN_SHADE, Widget::EqShade)] {
+    for (rect, widget) in [
+        (L::BTN_CLOSE, Widget::EqClose),
+        (L::BTN_SHADE, Widget::EqShade),
+    ] {
         if rect.contains(x, y) {
             return Some(widget);
         }
@@ -98,12 +101,7 @@ pub fn eq_window(x: i32, y: i32, shaded: bool) -> Option<Widget> {
 }
 
 /// What was clicked in the playlist window.
-pub fn playlist_window(
-    layout: PlaylistLayout,
-    x: i32,
-    y: i32,
-    shaded: bool,
-) -> Option<Widget> {
+pub fn playlist_window(layout: PlaylistLayout, x: i32, y: i32, shaded: bool) -> Option<Widget> {
     if layout.btn_close().contains(x, y) {
         return Some(Widget::PlClose);
     }
@@ -139,7 +137,10 @@ pub fn playlist_window(
     if layout.list().contains(x, y) {
         return Some(Widget::PlList);
     }
-    layout.title_bar().contains(x, y).then_some(Widget::PlTitleBar)
+    layout
+        .title_bar()
+        .contains(x, y)
+        .then_some(Widget::PlTitleBar)
 }
 
 #[cfg(test)]
@@ -273,7 +274,10 @@ mod tests {
     #[test]
     fn a_shaded_equalizer_only_offers_its_title_bar_controls() {
         use crate::layout::eq as E;
-        assert_eq!(eq_window(centre(E::BTN_CLOSE).0, 6, true), Some(Widget::EqClose));
+        assert_eq!(
+            eq_window(centre(E::BTN_CLOSE).0, 6, true),
+            Some(Widget::EqClose)
+        );
         assert_eq!(eq_window(100, 6, true), Some(Widget::TitleBar));
         // Bands are not reachable while shaded.
         assert_eq!(eq_window(centre(E::band(3)).0, 50, true), None);

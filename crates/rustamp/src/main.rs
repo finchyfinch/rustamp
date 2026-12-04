@@ -3,7 +3,10 @@
 // Release builds are GUI applications, so double-clicking the executable does
 // not flash up a console window. Debug builds keep the console, which is where
 // the diagnostics go while developing.
-#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 mod app;
 mod config;

@@ -58,7 +58,10 @@ impl Surface<'_> {
         let y1 = rect.y1.min(self.height as i32);
         for y in y0..y1 {
             for x in x0..x1 {
-                if let Some(px) = self.pixels.get_mut((y as u32 * self.width + x as u32) as usize) {
+                if let Some(px) = self
+                    .pixels
+                    .get_mut((y as u32 * self.width + x as u32) as usize)
+                {
                     *px = argb;
                 }
             }

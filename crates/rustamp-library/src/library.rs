@@ -24,9 +24,8 @@ use crate::track::{read_metadata, Track};
 /// tests. Covers encoded audio, tracker modules and MIDI.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     // Encoded audio.
-    "mp3", "mp2", "mp1", "m4a", "m4b", "mp4", "aac", "adts", "flac", "ogg", "oga", "wav",
-    "wave", "aiff", "aif", "aifc", "mka", "webm", "caf",
-    // Tracker modules.
+    "mp3", "mp2", "mp1", "m4a", "m4b", "mp4", "aac", "adts", "flac", "ogg", "oga", "wav", "wave",
+    "aiff", "aif", "aifc", "mka", "webm", "caf", // Tracker modules.
     "mod", "nst", "wow", "s3m", "xm", "it", "ult", "mtm", "amf",
     // MIDI, playable once a SoundFont is configured.
     "mid", "midi", "rmi",
@@ -316,8 +315,7 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> TempDir {
-            let p = std::env::temp_dir()
-                .join(format!("rustamp-lib-{}-{name}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("rustamp-lib-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
             TempDir(p)

@@ -9,9 +9,7 @@ use std::path::Path;
 use rustamp_skin::Skin;
 use rustamp_ui::canvas::{Canvas, Rect};
 use rustamp_ui::draw;
-use rustamp_ui::view::{
-    BarStyle, ScopeStyle, SpectrumPalette, VisFrame, VisKind, VisStyle,
-};
+use rustamp_ui::view::{BarStyle, ScopeStyle, SpectrumPalette, VisFrame, VisKind, VisStyle};
 
 const W: u32 = 76;
 const H: u32 = 16;

@@ -120,7 +120,12 @@ pub fn stack_for(surface_w: u32, surface_h: u32, insets: Insets) -> Stack {
         insets.top as i32 + (usable_h as i32 - (logical.1 * scale) as i32) / 2,
     );
 
-    Stack { scale, playlist, logical, origin }
+    Stack {
+        scale,
+        playlist,
+        logical,
+        origin,
+    }
 }
 
 /// Everything the composited frame needs to know about the player.
@@ -169,7 +174,10 @@ impl Default for Snapshot {
             kbps: None,
             khz: None,
             stereo: true,
-            vis: VisFrame { kind: VisKind::Spectrum, ..Default::default() },
+            vis: VisFrame {
+                kind: VisKind::Spectrum,
+                ..Default::default()
+            },
             volume: 0.75,
             balance: 0,
             shuffle: false,
@@ -198,7 +206,12 @@ fn demo_vis() -> VisFrame {
         })
         .collect();
     let peaks = bars.iter().map(|b| (b + 0.12).min(1.0)).collect();
-    VisFrame { kind: VisKind::Spectrum, bars, peaks, ..Default::default() }
+    VisFrame {
+        kind: VisKind::Spectrum,
+        bars,
+        peaks,
+        ..Default::default()
+    }
 }
 
 /// A snapshot with nothing playing, for drawing before the engine has loaded
@@ -370,8 +383,7 @@ pub fn target_at(stack: Stack, touch_x: f64, touch_y: f64, scroll: usize) -> Tar
         return hit::main_window(lx, ly, false).map_or(Target::None, Target::Main);
     }
     if ly < (WINDOW_H * 2) as i32 {
-        return hit::eq_window(lx, ly - WINDOW_H as i32, false)
-            .map_or(Target::None, Target::Eq);
+        return hit::eq_window(lx, ly - WINDOW_H as i32, false).map_or(Target::None, Target::Eq);
     }
 
     // The playlist's own coordinate space starts below the other two windows.
@@ -402,7 +414,11 @@ mod tests {
             s.logical.1,
             s.scale
         );
-        assert!(s.origin.0 > 0 && s.origin.1 >= 0, "centred, not clipped: {:?}", s.origin);
+        assert!(
+            s.origin.0 > 0 && s.origin.1 >= 0,
+            "centred, not clipped: {:?}",
+            s.origin
+        );
     }
 
     #[test]
@@ -447,14 +463,21 @@ mod tests {
             s.scale,
             s.logical.1 * s.scale
         );
-        assert!(s.origin.1 >= 0, "should be centred, not clipped: {:?}", s.origin);
+        assert!(
+            s.origin.1 >= 0,
+            "should be centred, not clipped: {:?}",
+            s.origin
+        );
     }
 
     #[test]
     fn insets_keep_the_stack_clear_of_the_cutout_and_the_navigation_bar() {
         // A Galaxy-sized surface with a camera cutout above and gesture
         // navigation below.
-        let insets = Insets { top: 120, bottom: 95 };
+        let insets = Insets {
+            top: 120,
+            bottom: 95,
+        };
         let s = stack_for(1440, 3120, insets);
         assert!(
             s.origin.1 >= insets.top as i32,
@@ -501,7 +524,14 @@ mod tests {
         // chosen, so a tall cutout can drop the skin a whole step rather than
         // quietly pushing it off the screen.
         let roomy = stack_for(1440, 1000, Insets::NONE);
-        let tight = stack_for(1440, 1000, Insets { top: 300, bottom: 300 });
+        let tight = stack_for(
+            1440,
+            1000,
+            Insets {
+                top: 300,
+                bottom: 300,
+            },
+        );
         assert!(
             tight.scale <= roomy.scale,
             "insets should never buy a bigger zoom: {} vs {}",
@@ -596,8 +626,7 @@ mod tests {
         let phone = {
             let canvas = compose(&skin, stack, &Snapshot::default());
             // The playlist sits below the two windows in the composed stack.
-            let mut only_playlist =
-                rustamp_ui::canvas::Canvas::new(layout.width, layout.height);
+            let mut only_playlist = rustamp_ui::canvas::Canvas::new(layout.width, layout.height);
             for y in 0..layout.height {
                 for x in 0..layout.width {
                     let px = canvas.pixel(x, y + WINDOW_H * 2);
@@ -645,7 +674,11 @@ mod tests {
         let stack = stack_for(1080, 2400, Insets::NONE);
         let (ox, oy) = (stack.origin.0 as f64, stack.origin.1 as f64);
 
-        assert_eq!(logical_point(stack, ox, oy), (0, 0), "the stack's own corner");
+        assert_eq!(
+            logical_point(stack, ox, oy),
+            (0, 0),
+            "the stack's own corner"
+        );
         assert_eq!(
             logical_point(stack, ox + stack.scale as f64, oy),
             (1, 0),
@@ -685,7 +718,10 @@ mod tests {
         let cy = r.y + r.h as i32 / 2;
         let tx = (stack.origin.0 + cx * stack.scale as i32) as f64;
         let ty = (stack.origin.1 + cy * stack.scale as i32) as f64;
-        assert_eq!(widget_at(stack, tx, ty), Some(rustamp_ui::view::Widget::Play));
+        assert_eq!(
+            widget_at(stack, tx, ty),
+            Some(rustamp_ui::view::Widget::Play)
+        );
     }
 }
 
@@ -873,7 +909,8 @@ mod android {
             if self.perm != Permission::Granted && Instant::now() >= self.next_perm_check {
                 self.next_perm_check = Instant::now() + PERMISSION_POLL;
                 let before = self.perm;
-                self.perm = platform::permission_state(&self.app, platform::audio_permission_name());
+                self.perm =
+                    platform::permission_state(&self.app, platform::audio_permission_name());
                 if self.perm != before {
                     log::info!("permission {:?} -> {:?}", before, self.perm);
                 }
@@ -898,10 +935,7 @@ mod android {
                     }
                     Permission::Denied if self.asked_at.is_none() => {
                         self.asked_at = Some(Instant::now());
-                        platform::request_permission(
-                            &self.app,
-                            platform::audio_permission_name(),
-                        );
+                        platform::request_permission(&self.app, platform::audio_permission_name());
                     }
                     _ => {}
                 }
@@ -1101,10 +1135,12 @@ mod android {
                     self.touch_last_y += rows as f64 * row_px;
                     self.dragged = true;
                     let visible = stack.playlist.visible_rows();
-                    player::with_player(|p| if let Some(b) = &mut p.browser {
-                        // Dragging down pulls earlier rows into view, so the
-                        // index of the first visible row goes *down*.
-                        b.scroll_by(-rows, visible);
+                    player::with_player(|p| {
+                        if let Some(b) = &mut p.browser {
+                            // Dragging down pulls earlier rows into view, so the
+                            // index of the first visible row goes *down*.
+                            b.scroll_by(-rows, visible);
+                        }
                     });
                     self.tick();
                     self.redraw();
@@ -1262,9 +1298,8 @@ mod android {
                 // collection is created: the dialog takes a new name as
                 // readily as an existing one.
                 Target::Playlist(Widget::PlSelect) => {
-                    let current = player::with_player(|p| {
-                        p.collect_into.clone().unwrap_or_default()
-                    });
+                    let current =
+                        player::with_player(|p| p.collect_into.clone().unwrap_or_default());
                     if !platform::prompt_for_collection(&self.app, &current) {
                         player::with_player(|p| p.say("cannot ask just now"));
                     }
@@ -1383,8 +1418,7 @@ mod android {
         }
 
         fn redraw(&mut self) {
-            let (Some(window), Some(surface)) = (self.window.clone(), self.surface.as_mut())
-            else {
+            let (Some(window), Some(surface)) = (self.window.clone(), self.surface.as_mut()) else {
                 return;
             };
             let size = window.inner_size();
@@ -1570,8 +1604,7 @@ mod android {
             // a car - a 30fps frame against a surface that is gone is battery
             // spent on nothing.
             if self.window.is_none() {
-                event_loop
-                    .set_control_flow(ControlFlow::WaitUntil(Instant::now() + IDLE_FRAME));
+                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + IDLE_FRAME));
                 return;
             }
             self.tick();
@@ -1711,5 +1744,3 @@ mod android {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android::main(app);
 }
-
-

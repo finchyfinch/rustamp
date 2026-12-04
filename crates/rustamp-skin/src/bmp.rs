@@ -111,7 +111,11 @@ fn parse_header(b: &[u8]) -> Result<Header, BmpError> {
     let masks = if compression == BI_BITFIELDS {
         // v1 headers store the masks immediately after the header; v4/v5 carry
         // them inside it (at a fixed offset) along with an alpha mask.
-        let base = if dib >= 52 { 14 + 40 } else { 14 + dib as usize };
+        let base = if dib >= 52 {
+            14 + 40
+        } else {
+            14 + dib as usize
+        };
         if b.len() < base + 12 {
             return Err(BmpError::TooSmall);
         }
@@ -131,7 +135,11 @@ fn parse_header(b: &[u8]) -> Result<Header, BmpError> {
     };
 
     // BI_BITFIELDS v1 stores its masks between the header and the palette.
-    let mask_bytes = if compression == BI_BITFIELDS && dib < 52 { 12 } else { 0 };
+    let mask_bytes = if compression == BI_BITFIELDS && dib < 52 {
+        12
+    } else {
+        0
+    };
     let palette_offset = 14 + dib as usize + mask_bytes;
     let palette_len = if bpp <= 8 {
         let declared = clr_used as usize;
@@ -464,7 +472,11 @@ mod tests {
 
     #[test]
     fn negative_height_means_top_down() {
-        let bytes = bmp24(2, -2, &[&[(1, 2, 3), (4, 5, 6)], &[(7, 8, 9), (10, 11, 12)]]);
+        let bytes = bmp24(
+            2,
+            -2,
+            &[&[(1, 2, 3), (4, 5, 6)], &[(7, 8, 9), (10, 11, 12)]],
+        );
         let img = decode(&bytes).unwrap();
         assert_eq!(img.pixels[0], 0xFF01_0203);
     }
@@ -481,9 +493,11 @@ mod tests {
     #[test]
     fn rejects_non_bmp_input() {
         assert!(matches!(
-            decode(b"PNG
+            decode(
+                b"PNG
 
- and then some more bytes so it is long enough"),
+ and then some more bytes so it is long enough"
+            ),
             Err(BmpError::BadMagic)
         ));
         assert!(matches!(decode(b"BM"), Err(BmpError::TooSmall)));

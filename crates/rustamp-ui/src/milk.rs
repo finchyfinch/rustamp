@@ -577,7 +577,12 @@ impl Visualiser {
                     let gx = (gxf as usize).min(GRID_X - 1);
                     let fx = gxf - gx as f32;
                     let at = |gx: usize, gy: usize| grid[gy * (GRID_X + 1) + gx];
-                    let (a, b, c, d) = (at(gx, gy), at(gx + 1, gy), at(gx, gy + 1), at(gx + 1, gy + 1));
+                    let (a, b, c, d) = (
+                        at(gx, gy),
+                        at(gx + 1, gy),
+                        at(gx, gy + 1),
+                        at(gx + 1, gy + 1),
+                    );
                     let sx = lerp(lerp(a.0, b.0, fx), lerp(c.0, d.0, fx), fy);
                     let sy = lerp(lerp(a.1, b.1, fx), lerp(c.1, d.1, fx), fy);
                     let colour = sample(front, w, h, sx, sy);
@@ -615,7 +620,11 @@ impl Visualiser {
     }
 
     fn line(&mut self, from: (f32, f32), to: (f32, f32), colour: [f32; 3]) {
-        let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).ceil().max(1.0) as usize;
+        let steps = (to.0 - from.0)
+            .abs()
+            .max((to.1 - from.1).abs())
+            .ceil()
+            .max(1.0) as usize;
         // Very long jumps are a wrap-around, not a line worth drawing.
         if steps > self.width * 2 {
             return;
@@ -648,12 +657,23 @@ impl Visualiser {
 
         match p.wave {
             Wave::Line | Wave::MirrorLine => {
-                let mirrors: &[f32] = if p.wave == Wave::MirrorLine { &[1.0, -1.0] } else { &[1.0] };
+                let mirrors: &[f32] = if p.wave == Wave::MirrorLine {
+                    &[1.0, -1.0]
+                } else {
+                    &[1.0]
+                };
                 for &side in mirrors {
                     let mut last = None;
                     for i in 0..n {
                         let x = (i as f32 / (n - 1) as f32 * 2.0 - 1.0) * aspect * 0.92;
-                        let y = point(i) * p.wave_size * side + if side < 0.0 { -0.35 } else if mirrors.len() > 1 { 0.35 } else { 0.0 };
+                        let y = point(i) * p.wave_size * side
+                            + if side < 0.0 {
+                                -0.35
+                            } else if mirrors.len() > 1 {
+                                0.35
+                            } else {
+                                0.0
+                            };
                         let here = to_pixel(x, y);
                         if let Some(prev) = last {
                             self.line(prev, here, colour(i as f32 / n as f32));
@@ -693,8 +713,10 @@ impl Visualiser {
                 let count = bands.len();
                 // Round the whole circle, low notes at the top.
                 for i in 0..count * 2 {
-                    let level = bands[if i < count { i } else { 2 * count - 1 - i }].clamp(0.0, 1.0);
-                    let angle = std::f32::consts::FRAC_PI_2 + i as f32 / (count * 2) as f32 * std::f32::consts::TAU;
+                    let level =
+                        bands[if i < count { i } else { 2 * count - 1 - i }].clamp(0.0, 1.0);
+                    let angle = std::f32::consts::FRAC_PI_2
+                        + i as f32 / (count * 2) as f32 * std::f32::consts::TAU;
                     let (inner, outer) = (0.15, 0.15 + level * p.wave_size);
                     let from = to_pixel(inner * angle.cos(), inner * angle.sin());
                     let to = to_pixel(outer * angle.cos(), outer * angle.sin());
@@ -722,7 +744,8 @@ impl Visualiser {
         let spread = |out: usize, from: usize| -> Vec<(usize, usize, u32)> {
             (0..out)
                 .map(|i| {
-                    let f = ((i as f32 + 0.5) * from as f32 / out as f32 - 0.5).clamp(0.0, (from - 1) as f32);
+                    let f = ((i as f32 + 0.5) * from as f32 / out as f32 - 0.5)
+                        .clamp(0.0, (from - 1) as f32);
                     let a = f as usize;
                     (a, (a + 1).min(from - 1), ((f - a as f32) * 256.0) as u32)
                 })
@@ -769,7 +792,9 @@ mod tests {
     const DT: Duration = Duration::from_millis(16);
 
     fn tone(n: usize, amplitude: f32) -> Vec<f32> {
-        (0..n).map(|i| (i as f32 * 0.07).sin() * amplitude).collect()
+        (0..n)
+            .map(|i| (i as f32 * 0.07).sin() * amplitude)
+            .collect()
     }
 
     fn brightness(v: &Visualiser) -> f32 {
@@ -780,9 +805,21 @@ mod tests {
     fn the_feedback_is_about_a_third_of_the_window_within_limits() {
         assert_eq!(Visualiser::internal_size(2560, 1440), (640, 360));
         assert_eq!(Visualiser::internal_size(960, 540), (320, 180));
-        assert_eq!(Visualiser::internal_size(100, 100), (160, 160), "never too small to see");
-        assert_eq!(Visualiser::internal_size(4000, 4000), (640, 480), "nor too big to draw");
-        assert_eq!(Visualiser::internal_size(0, 0), (160, 160), "a zero-sized window is survivable");
+        assert_eq!(
+            Visualiser::internal_size(100, 100),
+            (160, 160),
+            "never too small to see"
+        );
+        assert_eq!(
+            Visualiser::internal_size(4000, 4000),
+            (640, 480),
+            "nor too big to draw"
+        );
+        assert_eq!(
+            Visualiser::internal_size(0, 0),
+            (160, 160),
+            "a zero-sized window is survivable"
+        );
     }
 
     #[test]
@@ -792,10 +829,26 @@ mod tests {
         let mut heard = Visualiser::new(480, 270);
         let mut silent = Visualiser::new(480, 270);
         for _ in 0..10 {
-            heard.advance(&Audio { wave: &wave, bands: &bands }, DT);
-            silent.advance(&Audio { wave: &[0.0; 576], bands: &[0.0; 19] }, DT);
+            heard.advance(
+                &Audio {
+                    wave: &wave,
+                    bands: &bands,
+                },
+                DT,
+            );
+            silent.advance(
+                &Audio {
+                    wave: &[0.0; 576],
+                    bands: &[0.0; 19],
+                },
+                DT,
+            );
         }
-        assert!(brightness(&heard) > 0.001, "nothing drawn: {}", brightness(&heard));
+        assert!(
+            brightness(&heard) > 0.001,
+            "nothing drawn: {}",
+            brightness(&heard)
+        );
         assert_eq!(brightness(&silent), 0.0);
     }
 
@@ -806,13 +859,29 @@ mod tests {
         let mut v = Visualiser::new(480, 270);
         v.set_preset_named("Nebula"); // the longest trails of all
         for _ in 0..30 {
-            v.advance(&Audio { wave: &wave, bands: &bands }, DT);
+            v.advance(
+                &Audio {
+                    wave: &wave,
+                    bands: &bands,
+                },
+                DT,
+            );
         }
         let lit = brightness(&v);
         for _ in 0..300 {
-            v.advance(&Audio { wave: &[0.0; 576], bands: &[0.0; 19] }, DT);
+            v.advance(
+                &Audio {
+                    wave: &[0.0; 576],
+                    bands: &[0.0; 19],
+                },
+                DT,
+            );
         }
-        assert!(brightness(&v) < lit * 0.05, "still {} of {lit}", brightness(&v));
+        assert!(
+            brightness(&v) < lit * 0.05,
+            "still {} of {lit}",
+            brightness(&v)
+        );
     }
 
     #[test]
@@ -826,11 +895,21 @@ mod tests {
                 // Beats every so often, to exercise the kicks.
                 let level = if frame % 20 == 0 { 1.0 } else { 0.1 };
                 let bands: Vec<f32> = bands.iter().map(|b| b * level).collect();
-                v.advance(&Audio { wave: &wave, bands: &bands }, DT);
+                v.advance(
+                    &Audio {
+                        wave: &wave,
+                        bands: &bands,
+                    },
+                    DT,
+                );
             }
             for c in &v.front {
                 for &x in c {
-                    assert!(x.is_finite() && (0.0..=1.0).contains(&x), "{}: {x}", preset.name);
+                    assert!(
+                        x.is_finite() && (0.0..=1.0).contains(&x),
+                        "{}: {x}",
+                        preset.name
+                    );
                 }
             }
         }
@@ -865,7 +944,13 @@ mod tests {
             }
             let first = v.preset_name();
             for _ in 0..(40.0 / 0.05) as usize {
-                v.advance(&Audio { wave: &wave, bands: &[0.3; 19] }, Duration::from_millis(50));
+                v.advance(
+                    &Audio {
+                        wave: &wave,
+                        bands: &[0.3; 19],
+                    },
+                    Duration::from_millis(50),
+                );
             }
             v.preset_name() != first
         };
@@ -907,12 +992,22 @@ mod tests {
         let wave = tone(576, 0.8);
         let mut v = Visualiser::new(480, 270);
         for _ in 0..5 {
-            v.advance(&Audio { wave: &wave, bands: &[0.5; 19] }, DT);
+            v.advance(
+                &Audio {
+                    wave: &wave,
+                    bands: &[0.5; 19],
+                },
+                DT,
+            );
         }
         v.show_caption("Tunnel".into(), 1.0);
         for (w, h) in [(1u32, 1u32), (3, 7), (641, 359), (1920, 1080)] {
             let mut pixels = vec![0u32; (w * h) as usize];
-            let mut surface = Surface { pixels: &mut pixels, width: w, height: h };
+            let mut surface = Surface {
+                pixels: &mut pixels,
+                width: w,
+                height: h,
+            };
             v.draw(&mut surface);
             assert!(pixels.iter().all(|p| p >> 24 == 0xFF), "{w}x{h} left gaps");
         }
@@ -922,7 +1017,13 @@ mod tests {
     fn resizing_changes_the_feedback_only_when_it_must() {
         let mut v = Visualiser::new(960, 540);
         let wave = tone(576, 0.8);
-        v.advance(&Audio { wave: &wave, bands: &[0.5; 19] }, DT);
+        v.advance(
+            &Audio {
+                wave: &wave,
+                bands: &[0.5; 19],
+            },
+            DT,
+        );
         let lit = brightness(&v);
         v.resize(962, 541); // still 320 across
         assert_eq!(brightness(&v), lit, "kept the picture");
@@ -935,7 +1036,11 @@ mod tests {
         assert_eq!(hsv(0.0, 1.0, 1.0), [1.0, 0.0, 0.0]);
         let green = hsv(1.0 / 3.0, 1.0, 1.0);
         assert!(green[1] > 0.99 && green[0] < 0.01);
-        assert_eq!(hsv(1.0, 1.0, 1.0), hsv(0.0, 1.0, 1.0), "a full turn comes back");
+        assert_eq!(
+            hsv(1.0, 1.0, 1.0),
+            hsv(0.0, 1.0, 1.0),
+            "a full turn comes back"
+        );
         assert_eq!(hsv(0.5, 0.0, 0.7), [0.7, 0.7, 0.7], "no saturation is grey");
     }
 }

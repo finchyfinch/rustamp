@@ -12,8 +12,8 @@ use rustamp_skin::Skin;
 use rustamp_ui::canvas::{Canvas, Rect};
 
 fn base_skin() -> Skin {
-    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/skins/base-2.91.wsz");
+    let path: PathBuf =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/skins/base-2.91.wsz");
     Skin::load(&path).expect("the base skin should load")
 }
 
@@ -46,7 +46,10 @@ fn masked_text_leaves_the_surface_showing_between_the_strokes() {
             }
         }
     }
-    assert_eq!(other, 0, "text drawing introduced {other} unexpected colours");
+    assert_eq!(
+        other, 0,
+        "text drawing introduced {other} unexpected colours"
+    );
     assert!(ink > 0, "nothing was drawn");
     // The give-away for the old bug: a solid bar leaves almost no background
     // inside the text run. Real glyphs are mostly empty space.
@@ -67,7 +70,10 @@ fn masked_text_never_paints_the_font_cell_background() {
         .flat_map(|y| (0..60u32).map(move |x| (x, y)))
         .filter(|(x, y)| canvas.pixel(*x, *y) == 0xFF00_0000)
         .count();
-    assert_eq!(black, 0, "the glyph cell background was painted over the surface");
+    assert_eq!(
+        black, 0,
+        "the glyph cell background was painted over the surface"
+    );
 }
 
 #[test]

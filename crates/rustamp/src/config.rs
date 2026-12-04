@@ -757,7 +757,10 @@ mod tests {
             paths.playlists_dir(),
             paths.skins_dir(),
         ] {
-            assert!(p.starts_with(&paths.config_dir), "{p:?} escaped the config dir");
+            assert!(
+                p.starts_with(&paths.config_dir),
+                "{p:?} escaped the config dir"
+            );
         }
     }
 }

@@ -58,7 +58,9 @@ impl ApplicationHandler for Demo {
                     }
                     window.canvas.clear(*colour);
                     // A white stripe makes it obvious the canvas is ours.
-                    window.canvas.fill_rect(Rect::new(10, 10, 60, 20), 0xFFFF_FFFF);
+                    window
+                        .canvas
+                        .fill_rect(Rect::new(10, 10, 60, 20), 0xFFFF_FFFF);
                     window.present();
                     let size = window.window().inner_size();
                     println!(
@@ -99,7 +101,9 @@ impl ApplicationHandler for Demo {
         // going through request_redraw / RedrawRequested.
         for (window, colour) in self.windows.iter_mut() {
             window.canvas.clear(*colour);
-            window.canvas.fill_rect(Rect::new(10, 10, 60, 20), 0xFFFF_FFFF);
+            window
+                .canvas
+                .fill_rect(Rect::new(10, 10, 60, 20), 0xFFFF_FFFF);
             window.present();
             println!("presented {:?}", window.id());
         }

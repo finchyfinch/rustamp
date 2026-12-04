@@ -15,7 +15,10 @@ use rustamp_audio::{Engine, PlaybackState};
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    let (Some(a), Some(b)) = (args.next().map(PathBuf::from), args.next().map(PathBuf::from)) else {
+    let (Some(a), Some(b)) = (
+        args.next().map(PathBuf::from),
+        args.next().map(PathBuf::from),
+    ) else {
         eprintln!("usage: transition_trace A B [CROSSFADE_SECS]");
         std::process::exit(2);
     };
@@ -69,11 +72,23 @@ fn main() {
     }
     let changes = engine.generation() - generation;
 
-    println!("{} ({:.1} s) -> {}, crossfade {crossfade} s", a.display(), duration.as_secs_f64(), b.display());
+    println!(
+        "{} ({:.1} s) -> {}, crossfade {crossfade} s",
+        a.display(),
+        duration.as_secs_f64(),
+        b.display()
+    );
     match &moved {
         Some((at, path)) => {
-            println!("  moved on after {at:.2} s (from {start_at:.1} s in), to {}", path.display());
-            println!("  position before: {:.2} s   after: {:.2} s", before.as_secs_f64(), after.unwrap_or_default().as_secs_f64());
+            println!(
+                "  moved on after {at:.2} s (from {start_at:.1} s in), to {}",
+                path.display()
+            );
+            println!(
+                "  position before: {:.2} s   after: {:.2} s",
+                before.as_secs_f64(),
+                after.unwrap_or_default().as_secs_f64()
+            );
         }
         None => println!("  never moved on"),
     }
@@ -88,9 +103,16 @@ fn main() {
     while engine.state() == PlaybackState::Playing && asked.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(2));
     }
-    println!("  fade-out of {} ms stopped after {} ms", fade.as_millis(), asked.elapsed().as_millis());
+    println!(
+        "  fade-out of {} ms stopped after {} ms",
+        fade.as_millis(),
+        asked.elapsed().as_millis()
+    );
 
-    let ok = moved.as_ref().is_some_and(|(_, path)| *path == b) && !stopped && changes == 1 && backwards == 0;
+    let ok = moved.as_ref().is_some_and(|(_, path)| *path == b)
+        && !stopped
+        && changes == 1
+        && backwards == 0;
     if !ok {
         std::process::exit(1);
     }

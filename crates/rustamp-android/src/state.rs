@@ -164,7 +164,13 @@ impl Saved {
     /// The position moves constantly and is worth writing every few seconds;
     /// everything else is worth writing the moment it changes.
     pub fn differs_beyond_position(&self, other: &Saved) -> bool {
-        Saved { position_secs: 0.0, ..self.clone() } != Saved { position_secs: 0.0, ..other.clone() }
+        Saved {
+            position_secs: 0.0,
+            ..self.clone()
+        } != Saved {
+            position_secs: 0.0,
+            ..other.clone()
+        }
     }
 }
 
@@ -173,8 +179,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("rustamp-state-{}-{tag}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rustamp-state-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(FILE)
@@ -196,7 +201,11 @@ mod tests {
             balance: -20,
             ..Saved::default()
         };
-        saved.set_eq(&EqSettings { enabled: true, preamp_db: 3.0, bands_db: [1.5; BAND_COUNT] });
+        saved.set_eq(&EqSettings {
+            enabled: true,
+            preamp_db: 3.0,
+            bands_db: [1.5; BAND_COUNT],
+        });
         saved.save(&path).unwrap();
 
         let read = Saved::load(&path);
@@ -209,7 +218,11 @@ mod tests {
     #[test]
     fn a_missing_or_corrupt_file_gives_defaults_rather_than_an_error() {
         let path = temp("corrupt");
-        assert_eq!(Saved::load(&path), Saved::default(), "no file is normal on first run");
+        assert_eq!(
+            Saved::load(&path),
+            Saved::default(),
+            "no file is normal on first run"
+        );
 
         std::fs::write(&path, b"{ this is not json").unwrap();
         assert_eq!(Saved::load(&path), Saved::default());
@@ -242,7 +255,10 @@ mod tests {
         saved.save(&path).unwrap();
 
         let read = Saved::load(&path);
-        assert_eq!(read.track, None, "opening on a name it cannot play is worse than none");
+        assert_eq!(
+            read.track, None,
+            "opening on a name it cannot play is worse than none"
+        );
         assert_eq!(read.position_secs, 0.0);
         assert_eq!(read.queue_root, None);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -264,7 +280,11 @@ mod tests {
         assert_eq!(read.eq_preamp_db, 12.0);
         assert_eq!(read.eq_bands_db[0], 12.0);
         assert_eq!(read.eq_bands_db[1], -12.0);
-        assert_eq!(read.eq_bands_db.len(), BAND_COUNT, "a short list is filled out");
+        assert_eq!(
+            read.eq_bands_db.len(),
+            BAND_COUNT,
+            "a short list is filled out"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -273,10 +293,17 @@ mod tests {
         // So a track that is simply playing is written every few seconds
         // rather than on every turn of the pump.
         let a = Saved::default();
-        let b = Saved { position_secs: 120.0, ..Saved::default() };
+        let b = Saved {
+            position_secs: 120.0,
+            ..Saved::default()
+        };
         assert!(!a.differs_beyond_position(&b));
 
-        let c = Saved { shuffle: true, position_secs: 120.0, ..Saved::default() };
+        let c = Saved {
+            shuffle: true,
+            position_secs: 120.0,
+            ..Saved::default()
+        };
         assert!(a.differs_beyond_position(&c));
     }
 
@@ -285,10 +312,23 @@ mod tests {
         // The temporary file is what makes that true; this at least pins
         // that the real file is only ever replaced whole.
         let path = temp("atomic");
-        Saved { volume: 0.2, ..Saved::default() }.save(&path).unwrap();
-        Saved { volume: 0.8, ..Saved::default() }.save(&path).unwrap();
+        Saved {
+            volume: 0.2,
+            ..Saved::default()
+        }
+        .save(&path)
+        .unwrap();
+        Saved {
+            volume: 0.8,
+            ..Saved::default()
+        }
+        .save(&path)
+        .unwrap();
         assert_eq!(Saved::load(&path).volume, 0.8);
-        assert!(!path.with_extension("json.tmp").exists(), "the temp file is renamed, not left");
+        assert!(
+            !path.with_extension("json.tmp").exists(),
+            "the temp file is renamed, not left"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

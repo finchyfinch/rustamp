@@ -43,10 +43,13 @@ fn note_name(note: u8) -> String {
 }
 
 fn main() {
-    let target = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        eprintln!("usage: modinfo <file-or-folder>");
-        std::process::exit(2);
-    });
+    let target = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            eprintln!("usage: modinfo <file-or-folder>");
+            std::process::exit(2);
+        });
 
     let mut files = Vec::new();
     if target.is_dir() {
@@ -131,7 +134,11 @@ fn main() {
             let low = notes[0];
             let high = notes[notes.len() - 1];
             let median = notes[notes.len() / 2];
-            let suspicious = if low < 13 || high > 84 { "  <-- CHECK" } else { "" };
+            let suspicious = if low < 13 || high > 84 {
+                "  <-- CHECK"
+            } else {
+                ""
+            };
             println!(
                 "   notes {}..{} (median {}), {} played{suspicious}",
                 note_name(low),

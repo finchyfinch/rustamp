@@ -26,13 +26,14 @@ fn write_wav(path: &Path, sample_rate: u32, channels: u16, seconds: f32) {
     f.write_all(&sample_rate.to_le_bytes()).unwrap();
     f.write_all(&(sample_rate * bytes_per_frame as u32).to_le_bytes())
         .unwrap();
-    f.write_all(&(bytes_per_frame as u16).to_le_bytes()).unwrap();
+    f.write_all(&(bytes_per_frame as u16).to_le_bytes())
+        .unwrap();
     f.write_all(&16u16.to_le_bytes()).unwrap();
     f.write_all(b"data").unwrap();
     f.write_all(&data_len.to_le_bytes()).unwrap();
     for i in 0..frames {
-        let v = ((std::f32::consts::TAU * 440.0 * i as f32 / sample_rate as f32).sin()
-            * 12_000.0) as i16;
+        let v = ((std::f32::consts::TAU * 440.0 * i as f32 / sample_rate as f32).sin() * 12_000.0)
+            as i16;
         for _ in 0..channels {
             f.write_all(&v.to_le_bytes()).unwrap();
         }
@@ -41,7 +42,10 @@ fn write_wav(path: &Path, sample_rate: u32, channels: u16, seconds: f32) {
 
 fn temp_wav(name: &str, seconds: f32) -> PathBuf {
     let mut p = std::env::temp_dir();
-    p.push(format!("rustamp-playback-{}-{name}.wav", std::process::id()));
+    p.push(format!(
+        "rustamp-playback-{}-{name}.wav",
+        std::process::id()
+    ));
     write_wav(&p, 44_100, 2, seconds);
     p
 }
@@ -156,8 +160,8 @@ fn pause_holds_position_and_play_resumes_it() {
 
     engine.play();
     assert!(
-        wait_for(Duration::from_secs(3), || engine.position() > held
-            + Duration::from_millis(200)),
+        wait_for(Duration::from_secs(3), || engine.position()
+            > held + Duration::from_millis(200)),
         "playback did not resume from {held:?}"
     );
     let _ = std::fs::remove_file(&path);

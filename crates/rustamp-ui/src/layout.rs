@@ -340,11 +340,7 @@ mod tests {
 
     #[test]
     fn title_bar_buttons_do_not_overlap() {
-        let buttons = [
-            main::BTN_MINIMIZE,
-            main::BTN_SHADE,
-            main::BTN_CLOSE,
-        ];
+        let buttons = [main::BTN_MINIMIZE, main::BTN_SHADE, main::BTN_CLOSE];
         for pair in buttons.windows(2) {
             assert!(pair[0].right() <= pair[1].x, "{pair:?} overlap");
         }
@@ -454,7 +450,10 @@ mod tests {
     fn horizontal_slider_maps_clicks_to_a_fraction() {
         let track = main::VOLUME;
         // Clicking at the far left with the thumb centred gives zero.
-        assert_eq!(slider_fraction(track.x, track, main::VOLUME_TRAVEL, 14), 0.0);
+        assert_eq!(
+            slider_fraction(track.x, track, main::VOLUME_TRAVEL, 14),
+            0.0
+        );
         // Clicking past the right end clamps to one.
         assert_eq!(
             slider_fraction(track.right(), track, main::VOLUME_TRAVEL, 14),

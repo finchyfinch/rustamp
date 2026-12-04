@@ -322,7 +322,11 @@ mod tests {
         let mut song = Song {
             channels: 4,
             orders: vec![0, 1, 5, 2],
-            patterns: vec![Pattern::new(64, 4), Pattern::new(64, 4), Pattern::new(64, 4)],
+            patterns: vec![
+                Pattern::new(64, 4),
+                Pattern::new(64, 4),
+                Pattern::new(64, 4),
+            ],
             ..Default::default()
         };
         song.clamp_to_xm();

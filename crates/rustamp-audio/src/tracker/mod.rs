@@ -90,9 +90,7 @@ impl Loader {
 }
 
 /// Extensions this module can play.
-pub const EXTENSIONS: &[&str] = &[
-    "mod", "nst", "wow", "s3m", "xm", "it", "ult", "mtm", "amf",
-];
+pub const EXTENSIONS: &[&str] = &["mod", "nst", "wow", "s3m", "xm", "it", "ult", "mtm", "amf"];
 
 /// True if `path` names a tracker module we can play.
 pub fn handles(path: &Path) -> bool {
@@ -148,9 +146,13 @@ impl TrackerDecoder {
             codec: loader.codec_name().to_string(),
             // Modules carry their title in the header, often padded out
             // with spaces or NULs.
-            title: Some(module.name.trim_matches(|c: char| c.is_whitespace() || c == '\0'))
-                .filter(|name| !name.is_empty())
-                .map(str::to_string),
+            title: Some(
+                module
+                    .name
+                    .trim_matches(|c: char| c.is_whitespace() || c == '\0'),
+            )
+            .filter(|name| !name.is_empty())
+            .map(str::to_string),
         };
 
         Ok(TrackerDecoder {

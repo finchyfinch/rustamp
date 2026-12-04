@@ -188,7 +188,11 @@ fn translate(command: u8, param: u8) -> (u8, u8) {
     match command {
         0x0A => {
             // Only one slide direction at a time.
-            let param = if param & 0xF0 != 0 { param & 0xF0 } else { param & 0x0F };
+            let param = if param & 0xF0 != 0 {
+                param & 0xF0
+            } else {
+                param & 0x0F
+            };
             (effect::VOLUME_SLIDE, param)
         }
         // MultiTracker never wrote a panning command; the byte means nothing.

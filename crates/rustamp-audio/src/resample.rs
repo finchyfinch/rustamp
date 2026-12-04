@@ -157,8 +157,7 @@ impl Resampler {
     /// discarding the leading `HALF_TAPS` frames of every track.
     fn prime(&mut self) {
         self.history.clear();
-        self.history
-            .resize((HALF_TAPS - 1) * self.channels, 0.0);
+        self.history.resize((HALF_TAPS - 1) * self.channels, 0.0);
         self.position = (HALF_TAPS - 1) as f64;
     }
 
@@ -167,8 +166,7 @@ impl Resampler {
         if self.is_passthrough() {
             input_frames
         } else {
-            (input_frames as f64 * self.output_rate as f64 / self.input_rate as f64).ceil()
-                as usize
+            (input_frames as f64 * self.output_rate as f64 / self.input_rate as f64).ceil() as usize
                 + 2
         }
     }
@@ -302,7 +300,11 @@ mod tests {
         let mut out = Vec::new();
         r.process(&input, &mut out);
         let ratio = out.len() as f64 / 44_100f64;
-        assert!((0.99..1.01).contains(&ratio), "produced {} frames", out.len());
+        assert!(
+            (0.99..1.01).contains(&ratio),
+            "produced {} frames",
+            out.len()
+        );
     }
 
     #[test]
@@ -333,7 +335,10 @@ mod tests {
         r.process(&input, &mut out);
         let body = &out[2_000..out.len() - 2_000];
         let alias = magnitude_at(body, 32_000, 12_000.0);
-        assert!(alias < 0.01, "aliased image at {alias:.4}, expected near zero");
+        assert!(
+            alias < 0.01,
+            "aliased image at {alias:.4}, expected near zero"
+        );
         assert!(rms(body) < 0.05, "out-of-band tone was not attenuated");
     }
 
@@ -352,7 +357,11 @@ mod tests {
         }
 
         let n = expected.len().min(actual.len());
-        assert!(n > 40_000, "chunked run produced only {} frames", actual.len());
+        assert!(
+            n > 40_000,
+            "chunked run produced only {} frames",
+            actual.len()
+        );
         let worst = (0..n)
             .map(|i| (expected[i] - actual[i]).abs())
             .fold(0.0f32, f32::max);

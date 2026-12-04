@@ -275,8 +275,7 @@ impl FreeWindow {
     /// Draw the whole window with `draw`, and show it.
     pub fn present_with(&mut self, draw: impl FnOnce(&mut Surface)) {
         let size = self.window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-        else {
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
         if self.surface.resize(w, h).is_err() {
@@ -402,8 +401,7 @@ impl SkinWindow {
     /// text in a real font.
     pub fn present_with(&mut self, overlay: impl FnOnce(&mut Surface, u32)) {
         let size = self.window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-        else {
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return; // a minimised window can report a zero-sized surface
         };
         if self.surface.resize(w, h).is_err() {

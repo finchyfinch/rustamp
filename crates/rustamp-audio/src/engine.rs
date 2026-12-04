@@ -87,7 +87,9 @@ fn device_display_name(device: &cpal::Device) -> String {
 /// audio output; the player stays usable and reports the problem on play.
 pub fn output_devices() -> Vec<AudioDevice> {
     let host = cpal::default_host();
-    let default_id = host.default_output_device().and_then(|d| device_id_string(&d));
+    let default_id = host
+        .default_output_device()
+        .and_then(|d| device_id_string(&d));
     let Ok(devices) = host.output_devices() else {
         return Vec::new();
     };
@@ -366,7 +368,11 @@ impl Engine {
 
     /// The most recent failure, consumed by reading it.
     pub fn take_error(&self) -> Option<String> {
-        self.shared.last_error.lock().ok().and_then(|mut e| e.take())
+        self.shared
+            .last_error
+            .lock()
+            .ok()
+            .and_then(|mut e| e.take())
     }
 
     /// The track to play after this one, so it can be crossfaded into or
@@ -557,7 +563,8 @@ impl Worker {
             return;
         }
         let (rate, channels) = self.output_format();
-        self.pipeline.set_track(Source::new(path, decoder, rate, channels));
+        self.pipeline
+            .set_track(Source::new(path, decoder, rate, channels));
         self.restart_clock(0.0);
         if autoplay {
             self.play();
@@ -839,10 +846,12 @@ fn pick_config(
         return Some(c.clone().with_sample_rate(rate));
     }
     // Otherwise any config that covers the rate, preferring stereo.
-    let any = supported
-        .iter()
-        .filter(|c| in_range(c))
-        .max_by_key(|c| (c.channels().min(2), (c.sample_format() == cpal::SampleFormat::F32) as u8))?;
+    let any = supported.iter().filter(|c| in_range(c)).max_by_key(|c| {
+        (
+            c.channels().min(2),
+            (c.sample_format() == cpal::SampleFormat::F32) as u8,
+        )
+    })?;
     Some(any.clone().with_sample_rate(rate))
 }
 
@@ -1112,7 +1121,11 @@ mod tests {
         assert_eq!(audible_ms(0, 0, 48_000), 0);
         assert_eq!(audible_ms(10_000, 48_000, 48_000), 11_000);
         assert_eq!(audible_ms(0, 22_050, 44_100), 500);
-        assert_eq!(audible_ms(1_234, 100, 0), 1_234 + 100_000, "a zero rate cannot divide by zero");
+        assert_eq!(
+            audible_ms(1_234, 100, 0),
+            1_234 + 100_000,
+            "a zero rate cannot divide by zero"
+        );
     }
 
     #[test]
@@ -1122,7 +1135,11 @@ mod tests {
         producer.push(&[0.5; 100]);
         let mut out = vec![1.0f32; 512];
         pull(&mut consumer, &mut out, 2, &shared);
-        assert_eq!(shared.played_frames.load(Ordering::Relaxed), 50, "100 stereo samples");
+        assert_eq!(
+            shared.played_frames.load(Ordering::Relaxed),
+            50,
+            "100 stereo samples"
+        );
         assert!(out[100..].iter().all(|s| *s == 0.0), "the rest is silence");
     }
 
@@ -1167,7 +1184,10 @@ mod tests {
         let mut second = vec![1.0f32; 2 * 60];
         apply_fade(&mut second, 2, &shared);
         assert!(shared.fade_done.load(Ordering::Relaxed));
-        assert!(second[2 * 40..].iter().all(|s| *s == 0.0), "silent once it is over");
+        assert!(
+            second[2 * 40..].iter().all(|s| *s == 0.0),
+            "silent once it is over"
+        );
     }
 
     #[test]

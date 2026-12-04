@@ -227,8 +227,7 @@ impl Analyzer {
     pub fn new() -> Analyzer {
         let mut hann = [0f32; FFT_SIZE];
         for (i, h) in hann.iter_mut().enumerate() {
-            *h = 0.5
-                * (1.0 - (std::f32::consts::TAU * i as f32 / (FFT_SIZE - 1) as f32).cos());
+            *h = 0.5 * (1.0 - (std::f32::consts::TAU * i as f32 / (FFT_SIZE - 1) as f32).cos());
         }
         Analyzer {
             window: [0.0; WINDOW_LEN],
@@ -289,8 +288,18 @@ impl Analyzer {
         self.level_left = smooth(self.level_left, peak_l, dt);
         self.level_right = smooth(self.level_right, peak_r, dt);
         // Peak markers hold briefly, then fall away.
-        self.peak_left = hold(self.peak_left, &mut self.peak_hold_left, self.level_left, dt);
-        self.peak_right = hold(self.peak_right, &mut self.peak_hold_right, self.level_right, dt);
+        self.peak_left = hold(
+            self.peak_left,
+            &mut self.peak_hold_left,
+            self.level_left,
+            dt,
+        );
+        self.peak_right = hold(
+            self.peak_right,
+            &mut self.peak_hold_right,
+            self.level_right,
+            dt,
+        );
 
         let mut re = [0f32; FFT_SIZE];
         let mut im = [0f32; FFT_SIZE];
@@ -299,7 +308,11 @@ impl Analyzer {
         }
         fft_in_place(&mut re, &mut im);
 
-        let sample_rate = if sample_rate == 0 { 44_100 } else { sample_rate };
+        let sample_rate = if sample_rate == 0 {
+            44_100
+        } else {
+            sample_rate
+        };
         let bin_hz = sample_rate as f32 / FFT_SIZE as f32;
         // Log-spaced bands from 40 Hz to just under Nyquist, like the original.
         let low = 40f32;
@@ -310,7 +323,9 @@ impl Analyzer {
             let f0 = low * ratio.powi(bar as i32);
             let f1 = f0 * ratio;
             let b0 = ((f0 / bin_hz).floor() as usize).max(1);
-            let b1 = ((f1 / bin_hz).ceil() as usize).min(FFT_SIZE / 2 - 1).max(b0);
+            let b1 = ((f1 / bin_hz).ceil() as usize)
+                .min(FFT_SIZE / 2 - 1)
+                .max(b0);
 
             let mut magnitude = 0f32;
             for b in b0..=b1 {
@@ -537,7 +552,10 @@ mod tests {
         let mut analyzer = Analyzer::new();
         tap.publish(&[1.0, 1.0], 2);
         analyzer.update(&tap, 44_100, 1.0 / 60.0);
-        assert!((analyzer.level_left - 1.0).abs() < 1e-6, "attack was not instant");
+        assert!(
+            (analyzer.level_left - 1.0).abs() < 1e-6,
+            "attack was not instant"
+        );
 
         analyzer.update(&tap, 44_100, 1.0 / 60.0);
         assert!(analyzer.level_left < 1.0, "level did not start falling");
@@ -639,7 +657,10 @@ mod tests {
         let mut analyzer = Analyzer::new();
         tap.publish(&[1.0, 1.0], 2);
         analyzer.update(&tap, 44_100, 1.0 / 60.0);
-        assert!((analyzer.peak_left - 1.0).abs() < 1e-6, "peak did not latch");
+        assert!(
+            (analyzer.peak_left - 1.0).abs() < 1e-6,
+            "peak did not latch"
+        );
 
         // During the hold the marker stays put even as the level falls.
         for _ in 0..10 {

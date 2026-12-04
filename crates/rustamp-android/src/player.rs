@@ -299,7 +299,10 @@ impl Player {
             let meta = rustamp_library::read_metadata(&track);
             self.title = meta.display_title();
             self.track_title = meta.title.clone().unwrap_or_else(|| meta.file_stem());
-            self.artist = meta.artist.clone().or_else(|| meta.album_artist.clone())
+            self.artist = meta
+                .artist
+                .clone()
+                .or_else(|| meta.album_artist.clone())
                 .unwrap_or_default();
             self.album = meta.album.clone().unwrap_or_default();
             // Loaded but not started, so the position and length show and
@@ -353,8 +356,7 @@ impl Player {
             // to move through.
             let mut staged: Vec<PathBuf> = Vec::new();
             for probe in 0..STAGE_PROBES {
-                for track in browser::first_tracks_under(&root, Some(seed().wrapping_add(probe)))
-                {
+                for track in browser::first_tracks_under(&root, Some(seed().wrapping_add(probe))) {
                     if !staged.contains(&track) {
                         staged.push(track);
                     }
@@ -370,7 +372,11 @@ impl Player {
             browser::first_tracks_under(&root, None)
         };
         if !quick.is_empty() {
-            log::info!("staged {} tracks while {} is walked", quick.len(), root.display());
+            log::info!(
+                "staged {} tracks while {} is walked",
+                quick.len(),
+                root.display()
+            );
             self.queue = quick;
         }
 
@@ -405,7 +411,11 @@ impl Player {
         if tracks.is_empty() || tracks.len() <= self.queue.len() {
             return;
         }
-        log::info!("queue restored: {} tracks under {}", tracks.len(), root.display());
+        log::info!(
+            "queue restored: {} tracks under {}",
+            tracks.len(),
+            root.display()
+        );
         self.queue = tracks;
         // Shuffle was on but there was no order to come back to - the first
         // run of a build that keeps one - or the order was made from the
@@ -479,7 +489,9 @@ impl Player {
         if self.browser.is_some() {
             return;
         }
-        let Some(root) = platform::music_root() else { return };
+        let Some(root) = platform::music_root() else {
+            return;
+        };
         // On the folder of whatever is already playing, where there is one.
         // Opening the player's own window while the car is playing should
         // show the album coming out of the speakers, not the top of Music -
@@ -551,11 +563,16 @@ impl Player {
         }
 
         let at = self.paused_at.take();
-        let Some(path) = self.playing.clone() else { return };
+        let Some(path) = self.playing.clone() else {
+            return;
+        };
         self.engine.load(&path, true);
         if let Some(at) = at {
             self.engine.seek(at.as_secs_f64());
-            log::info!("resumed by reopening the stream at {:.1}s", at.as_secs_f64());
+            log::info!(
+                "resumed by reopening the stream at {:.1}s",
+                at.as_secs_f64()
+            );
         }
     }
 
@@ -637,7 +654,9 @@ impl Player {
     /// one, so this is about what the phone's list is showing rather than
     /// about what plays next.
     fn show_folder(&mut self, dir: &Path) {
-        let Some(root) = platform::music_root() else { return };
+        let Some(root) = platform::music_root() else {
+            return;
+        };
         if !dir.starts_with(&root) {
             return;
         }
@@ -759,7 +778,11 @@ impl Player {
             self.forget_shuffle();
         }
         self.shuffle = shuffle;
-        self.say(if shuffle { "shuffling..." } else { "scanning..." });
+        self.say(if shuffle {
+            "shuffling..."
+        } else {
+            "scanning..."
+        });
         let walking = dir.clone();
         let spawned = std::thread::Builder::new()
             .name("rustamp-queue".into())
@@ -816,13 +839,20 @@ impl Player {
         // Something else was chosen while the walk ran - another album in
         // the car, a track on the phone - and that choice wins.
         if self.queue_root.as_deref() != Some(dir) {
-            log::info!("the walk of {} finished, but the queue has moved on", dir.display());
+            log::info!(
+                "the walk of {} finished, but the queue has moved on",
+                dir.display()
+            );
             return;
         }
         if tracks.len() <= self.queue.len() {
             return;
         }
-        log::info!("queue widened from {} to {} tracks", self.queue.len(), tracks.len());
+        log::info!(
+            "queue widened from {} to {} tracks",
+            self.queue.len(),
+            tracks.len()
+        );
         self.queue = tracks;
         // The same request, now with everything in it: the order made from
         // the staged handful is replaced, keeping the song already playing.
@@ -893,7 +923,11 @@ impl Player {
                 self.find_repeated_songs();
             }
         }
-        log::info!("added {added} tracks under {}; queue is {}", dir.display(), self.queue.len());
+        log::info!(
+            "added {added} tracks under {}; queue is {}",
+            dir.display(),
+            self.queue.len()
+        );
         added
     }
 
@@ -1013,7 +1047,9 @@ impl Player {
     /// folders to acknowledge a new file would be a poor trade.
     fn show_new_collections(&mut self) {
         let Some(dir) = collections_dir() else { return };
-        let Some(browser) = self.browser.as_mut() else { return };
+        let Some(browser) = self.browser.as_mut() else {
+            return;
+        };
         if browser.cwd() != dir && Some(browser.cwd()) != dir.parent() {
             return;
         }
@@ -1181,7 +1217,9 @@ impl Player {
     }
 
     fn save_shuffle(&self) {
-        let Some(dir) = platform::data_dir() else { return };
+        let Some(dir) = platform::data_dir() else {
+            return;
+        };
         let file = dir.join(shuffle::FILE);
         if let Err(e) = shuffle::save(&file, &self.shuffled, self.shuffle_checked) {
             log::warn!("could not write the shuffle: {e}");
@@ -1204,8 +1242,10 @@ impl Player {
             .name("rustamp-repeats".into())
             .spawn(move || {
                 let started = Instant::now();
-                let tracks: Vec<rustamp_library::Track> =
-                    order.iter().map(|p| rustamp_library::read_metadata(p)).collect();
+                let tracks: Vec<rustamp_library::Track> = order
+                    .iter()
+                    .map(|p| rustamp_library::read_metadata(p))
+                    .collect();
                 with_player(|p| p.drop_repeated_songs(id, &tracks, started));
             });
         if let Err(e) = spawned {
@@ -1490,9 +1530,7 @@ impl Player {
                 }
                 browser::Chosen::Folder { dir, shuffle } => self.queue_folder(dir, shuffle),
                 browser::Chosen::PlayList(name) => self.play_collection(&name),
-                browser::Chosen::PlayListAt(name, index) => {
-                    self.play_collection_at(&name, index)
-                }
+                browser::Chosen::PlayListAt(name, index) => self.play_collection_at(&name, index),
                 // Chosen from the car, so there is no keyboard: this picks
                 // an existing collection, or starts the default one.
                 browser::Chosen::CollectInto(name) => self.choose_collection(&name),

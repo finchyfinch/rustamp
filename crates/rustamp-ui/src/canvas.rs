@@ -26,10 +26,7 @@ impl Rect {
     }
 
     pub const fn contains(&self, px: i32, py: i32) -> bool {
-        px >= self.x
-            && py >= self.y
-            && px < self.x + self.w as i32
-            && py < self.y + self.h as i32
+        px >= self.x && py >= self.y && px < self.x + self.w as i32 && py < self.y + self.h as i32
     }
 
     pub const fn right(&self) -> i32 {
@@ -308,8 +305,7 @@ mod tests {
 
     /// A skin with a single synthetic sheet, for testing blits.
     fn test_skin() -> Skin {
-        let mut skin = Skin::from_archive(&[], "x".into())
-            .unwrap_or_else(|_| empty_skin());
+        let mut skin = Skin::from_archive(&[], "x".into()).unwrap_or_else(|_| empty_skin());
         skin.set_sheet(Sheet::Main, Some(gradient(8, 8)));
         skin
     }
@@ -345,8 +341,7 @@ mod tests {
         let mut img = Image::new(w, h);
         for y in 0..h {
             for x in 0..w {
-                img.pixels[(y * w + x) as usize] =
-                    0xFF00_0000 | (x * 16) << 16 | (y * 16) << 8;
+                img.pixels[(y * w + x) as usize] = 0xFF00_0000 | (x * 16) << 16 | (y * 16) << 8;
             }
         }
         img
@@ -403,7 +398,11 @@ mod tests {
         c.blit_image(&src, 2, 3, 2, 2, 0, 0);
         assert_eq!(c.pixel(0, 0), src.pixel(2, 3));
         assert_eq!(c.pixel(1, 1), src.pixel(3, 4));
-        assert_eq!(c.pixel(2, 2), 0xFF00_0000, "only 2x2 should have been copied");
+        assert_eq!(
+            c.pixel(2, 2),
+            0xFF00_0000,
+            "only 2x2 should have been copied"
+        );
     }
 
     #[test]
@@ -435,7 +434,11 @@ mod tests {
         let mut c = Canvas::new(2, 1);
         c.fill_rect(Rect::new(0, 0, 2, 1), BLUE);
         c.blit_image(&src, 0, 0, 2, 1, 0, 0);
-        assert_eq!(c.pixel(0, 0), BLUE, "transparent pixel overwrote the background");
+        assert_eq!(
+            c.pixel(0, 0),
+            BLUE,
+            "transparent pixel overwrote the background"
+        );
         assert_eq!(c.pixel(1, 0), RED);
     }
 

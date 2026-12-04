@@ -231,7 +231,13 @@ pub const EQ_THUMB_DOWN: Sprite = s(Sheet::Eqmain, 0, 176, 11, 11);
 pub const EQ_SLIDER_FRAMES: u32 = 28;
 pub const fn eq_slider_well(frame: u32) -> Sprite {
     let f = frame % EQ_SLIDER_FRAMES;
-    s(Sheet::Eqmain, 13 + (f % 14) * 15, 164 + (f / 14) * 65, 14, 63)
+    s(
+        Sheet::Eqmain,
+        13 + (f % 14) * 15,
+        164 + (f / 14) * 65,
+        14,
+        63,
+    )
 }
 
 pub const EQ_SHADE_BG: Sprite = s(Sheet::EqEx, 0, 15, 275, 14);

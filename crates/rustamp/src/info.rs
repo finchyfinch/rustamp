@@ -137,7 +137,9 @@ fn char_len(text: &str) -> usize {
 }
 
 fn byte_index(text: &str, chars: usize) -> usize {
-    text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i)
+    text.char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(i, _)| i)
 }
 
 /// A caret and a selection in one line of text, counted in characters.
@@ -197,7 +199,13 @@ impl LineEdit {
     fn insert(&mut self, text: &mut String, typed: &str) {
         let clean: String = typed
             .chars()
-            .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+            .map(|c| {
+                if matches!(c, '\n' | '\r' | '\t') {
+                    ' '
+                } else {
+                    c
+                }
+            })
             .filter(|c| !c.is_control())
             .collect();
         self.delete_selection(text);
@@ -384,7 +392,14 @@ impl InfoPanel {
     fn buttons(&self) -> Vec<(Button, Rect)> {
         let y = self.footer_top() + 4;
         let right = WIDTH as i32 - PAD;
-        let at = |slot: i32| Rect::new(right - slot * (BUTTON_W as i32 + 4) + 4, y, BUTTON_W, BUTTON_H);
+        let at = |slot: i32| {
+            Rect::new(
+                right - slot * (BUTTON_W as i32 + 4) + 4,
+                y,
+                BUTTON_W,
+                BUTTON_H,
+            )
+        };
         if self.editor.is_some() {
             vec![(Button::Save, at(2)), (Button::Cancel, at(1))]
         } else {
@@ -583,15 +598,30 @@ impl InfoPanel {
             match &placed.line {
                 Line::Heading(text) => {
                     canvas.fill_rect(Rect::new(1, top, w - 2, placed.height), highlight);
-                    canvas.text_masked(skin, text, Rect::new(PAD, top + 3, w - 2 * PAD as u32, 6), current);
+                    canvas.text_masked(
+                        skin,
+                        text,
+                        Rect::new(PAD, top + 3, w - 2 * PAD as u32, 6),
+                        current,
+                    );
                 }
                 Line::Value(Some(label), _) => {
-                    canvas.text_masked(skin, label, Rect::new(PAD, top + 3, LABEL_W as u32, 6), normal);
+                    canvas.text_masked(
+                        skin,
+                        label,
+                        Rect::new(PAD, top + 3, LABEL_W as u32, 6),
+                        normal,
+                    );
                 }
                 Line::Value(None, _) | Line::Note(_) => {}
                 Line::Field(i) => {
                     let label = TagFields::LABELS[*i];
-                    canvas.text_masked(skin, label, Rect::new(PAD, top + 4, LABEL_W as u32, 6), normal);
+                    canvas.text_masked(
+                        skin,
+                        label,
+                        Rect::new(PAD, top + 4, LABEL_W as u32, 6),
+                        normal,
+                    );
                     let focused = self.editor.as_ref().is_some_and(|e| e.focus == *i);
                     let rect = Self::box_rect(placed);
                     canvas.fill_rect(rect, field_bg);
@@ -642,7 +672,9 @@ impl InfoPanel {
         for placed in &self.lines {
             let base = baseline(placed.top, placed.height);
             match &placed.line {
-                Line::Value(_, text) => font.draw(surface, text, px, VALUE_X as f32 * s, base, ink, whole),
+                Line::Value(_, text) => {
+                    font.draw(surface, text, px, VALUE_X as f32 * s, base, ink, whole)
+                }
                 Line::Note(text) => font.draw(surface, text, px, PAD as f32 * s, base, DIM, whole),
                 Line::Field(i) => {
                     if let Some(editor) = &self.editor {
@@ -660,8 +692,19 @@ impl InfoPanel {
             };
             let buttons_left = self.buttons().first().map_or(WIDTH as i32, |(_, r)| r.x);
             let top = self.footer_top() + 4;
-            let clip = scaled(Rect::new(PAD, top, (buttons_left - 4 - PAD).max(0) as u32, BUTTON_H), s);
-            font.draw(surface, text, px, PAD as f32 * s, baseline(top, BUTTON_H), colour, clip);
+            let clip = scaled(
+                Rect::new(PAD, top, (buttons_left - 4 - PAD).max(0) as u32, BUTTON_H),
+                s,
+            );
+            font.draw(
+                surface,
+                text,
+                px,
+                PAD as f32 * s,
+                baseline(top, BUTTON_H),
+                colour,
+                clip,
+            );
         }
     }
 }
@@ -721,7 +764,12 @@ fn draw_field(
     font.draw(surface, text, TEXT_PX * s, origin * s, baseline, ink, inner);
     if focused && editor.caret_visible(now) {
         let width = ((s / 2.0).round() as i32).max(1);
-        let caret = PxRect::new(at(editor.edit.caret), inner.y0 + 1, width, inner.y1 - inner.y0 - 2);
+        let caret = PxRect::new(
+            at(editor.edit.caret),
+            inner.y0 + 1,
+            width,
+            inner.y1 - inner.y0 - 2,
+        );
         surface.fill(intersect(caret, inner), ink);
     }
 }
@@ -754,7 +802,9 @@ pub fn build(path: &Path, details: &FileDetails, stream: Option<&TrackInfo>) -> 
     }
 
     rows.push(Line::Heading("Tags"));
-    let editor = details.writable.then(|| Editor::new(details.fields.clone()));
+    let editor = details
+        .writable
+        .then(|| Editor::new(details.fields.clone()));
     if editor.is_some() {
         rows.extend((0..TagFields::LABELS.len()).map(Line::Field));
     } else {
@@ -843,7 +893,10 @@ pub fn build(path: &Path, details: &FileDetails, stream: Option<&TrackInfo>) -> 
 /// short with an ellipsis after [`MAX_LINES`].
 fn wrap(font: &TextFont, text: &str, px: f32, width: f32) -> Vec<String> {
     // Comments can span several lines; the panel shows them as one.
-    let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let clean: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     let chars: Vec<char> = clean.chars().collect();
     let bounds = font.boundaries(&clean, px);
     let ellipsis = font.width("\u{2026}", px);
@@ -861,7 +914,11 @@ fn wrap(font: &TextFont, text: &str, px: f32, width: f32) -> Vec<String> {
             while end > start + 1 && bounds[end] - bounds[start] + ellipsis > width {
                 end -= 1;
             }
-            let mut last: String = chars[start..end].iter().collect::<String>().trim_end().to_string();
+            let mut last: String = chars[start..end]
+                .iter()
+                .collect::<String>()
+                .trim_end()
+                .to_string();
             last.push('\u{2026}');
             lines.push(last);
             return lines;
@@ -902,7 +959,11 @@ fn format_size(bytes: u64) -> String {
     } else if b < KB * KB * KB {
         format!("{:.1} MB ({} bytes)", b / (KB * KB), group_digits(bytes))
     } else {
-        format!("{:.2} GB ({} bytes)", b / (KB * KB * KB), group_digits(bytes))
+        format!(
+            "{:.2} GB ({} bytes)",
+            b / (KB * KB * KB),
+            group_digits(bytes)
+        )
     }
 }
 
@@ -989,7 +1050,11 @@ mod tests {
     }
 
     fn editable() -> InfoPanel {
-        build(Path::new("/music/03 Teardrop.flac"), &flac_details(true), None)
+        build(
+            Path::new("/music/03 Teardrop.flac"),
+            &flac_details(true),
+            None,
+        )
     }
 
     fn title(panel: &InfoPanel) -> &str {
@@ -1027,7 +1092,10 @@ mod tests {
         assert_eq!(value(&panel, "Sample rate").as_deref(), Some("44,100 Hz"));
         assert_eq!(value(&panel, "Channels").as_deref(), Some("Stereo"));
         assert_eq!(value(&panel, "Bit depth").as_deref(), Some("16-bit"));
-        assert_eq!(value(&panel, "Size").as_deref(), Some("23.0 MB (24,117,248 bytes)"));
+        assert_eq!(
+            value(&panel, "Size").as_deref(),
+            Some("23.0 MB (24,117,248 bytes)")
+        );
         assert!(matches!(&panel.status, Some(Status::Hint(h)) if h.contains("Read-only")));
     }
 
@@ -1036,10 +1104,18 @@ mod tests {
         let panel = editable();
         assert!(panel.is_editable());
         for i in 0..TagFields::LABELS.len() {
-            assert!(panel.field_box(i).is_some(), "no box for {}", TagFields::LABELS[i]);
+            assert!(
+                panel.field_box(i).is_some(),
+                "no box for {}",
+                TagFields::LABELS[i]
+            );
         }
         assert_eq!(value(&panel, "Title"), None, "tags are boxes, not text");
-        assert_eq!(value(&panel, "Format").as_deref(), Some("FLAC"), "the rest is text");
+        assert_eq!(
+            value(&panel, "Format").as_deref(),
+            Some("FLAC"),
+            "the rest is text"
+        );
         assert_eq!(panel.status, None);
         assert!(!panel.is_dirty());
     }
@@ -1053,9 +1129,19 @@ mod tests {
         let panel = build(Path::new("DARKFORC.ULT"), &details, Some(&module_stream()));
         assert!(!panel.is_editable());
         assert_eq!(value(&panel, "Title").as_deref(), Some("Dark Force"));
-        assert_eq!(value(&panel, "Format").as_deref(), Some("UltraTracker module"));
-        assert_eq!(value(&panel, "Playback").as_deref(), Some("Synthesised at 44,100 Hz"));
-        assert_eq!(value(&panel, "Sample rate"), None, "the file has no sample rate");
+        assert_eq!(
+            value(&panel, "Format").as_deref(),
+            Some("UltraTracker module")
+        );
+        assert_eq!(
+            value(&panel, "Playback").as_deref(),
+            Some("Synthesised at 44,100 Hz")
+        );
+        assert_eq!(
+            value(&panel, "Sample rate"),
+            None,
+            "the file has no sample rate"
+        );
         assert!(matches!(&panel.status, Some(Status::Hint(h)) if h.contains("no tags")));
     }
 
@@ -1075,7 +1161,10 @@ mod tests {
     #[test]
     fn a_midi_file_is_named_even_when_it_cannot_be_opened() {
         let panel = build(Path::new("2001.mid"), &FileDetails::default(), None);
-        assert_eq!(value(&panel, "Format").as_deref(), Some("Standard MIDI file"));
+        assert_eq!(
+            value(&panel, "Format").as_deref(),
+            Some("Standard MIDI file")
+        );
     }
 
     #[test]
@@ -1144,7 +1233,10 @@ mod tests {
         assert_eq!(editor.edit.selected(editor.text()), "Massive Attack");
         panel.key(EditKey::Tab, true);
         panel.key(EditKey::Tab, true);
-        assert_eq!(panel.editor.as_ref().unwrap().focus, TagFields::LABELS.len() - 1);
+        assert_eq!(
+            panel.editor.as_ref().unwrap().focus,
+            TagFields::LABELS.len() - 1
+        );
     }
 
     #[test]
@@ -1157,7 +1249,10 @@ mod tests {
         panel.press(x, (artist.y + 5) as f32);
         panel.release(x, (artist.y + 5) as f32);
         type_text(&mut panel, "!");
-        assert_eq!(panel.editor.as_ref().unwrap().fields.artist, "Massive! Attack");
+        assert_eq!(
+            panel.editor.as_ref().unwrap().fields.artist,
+            "Massive! Attack"
+        );
     }
 
     #[test]
@@ -1178,7 +1273,10 @@ mod tests {
         let mut panel = editable();
         let b = panel.field_box(2).unwrap();
         assert!(panel.pointer_moved((b.x + 3) as f32, (b.y + 3) as f32));
-        assert!(!panel.pointer_moved(2.0, (b.y + 3) as f32), "over the label");
+        assert!(
+            !panel.pointer_moved(2.0, (b.y + 3) as f32),
+            "over the label"
+        );
     }
 
     #[test]
@@ -1206,7 +1304,10 @@ mod tests {
         let (button, close) = panel.buttons()[0];
         assert_eq!(button, Button::Close);
         panel.press((close.x + 5) as f32, (close.y + 5) as f32);
-        assert_eq!(panel.release((close.x + 5) as f32, (close.y + 5) as f32), Outcome::Close);
+        assert_eq!(
+            panel.release((close.x + 5) as f32, (close.y + 5) as f32),
+            Outcome::Close
+        );
     }
 
     #[test]
@@ -1221,12 +1322,22 @@ mod tests {
     fn copy_cut_and_paste_go_through_the_clipboard() {
         let mut panel = editable();
         panel.key(EditKey::SelectAll, false);
-        assert_eq!(panel.key(EditKey::Copy, false), Outcome::Copy("Teardrop".into()));
-        assert_eq!(panel.key(EditKey::Cut, false), Outcome::Copy("Teardrop".into()));
+        assert_eq!(
+            panel.key(EditKey::Copy, false),
+            Outcome::Copy("Teardrop".into())
+        );
+        assert_eq!(
+            panel.key(EditKey::Cut, false),
+            Outcome::Copy("Teardrop".into())
+        );
         assert_eq!(title(&panel), "");
         panel.key(EditKey::Paste("Angel\r\nMezzanine".into()), false);
         assert_eq!(title(&panel), "Angel  Mezzanine", "a field is one line");
-        assert_eq!(panel.key(EditKey::Copy, false), Outcome::Nothing, "nothing selected");
+        assert_eq!(
+            panel.key(EditKey::Copy, false),
+            Outcome::Nothing,
+            "nothing selected"
+        );
     }
 
     #[test]
@@ -1239,7 +1350,10 @@ mod tests {
     #[test]
     fn a_read_only_panel_closes_on_enter_or_escape_and_ignores_typing() {
         let mut panel = build(Path::new("a.ult"), &FileDetails::default(), None);
-        assert_eq!(panel.key(EditKey::Text("x".into()), false), Outcome::Nothing);
+        assert_eq!(
+            panel.key(EditKey::Text("x".into()), false),
+            Outcome::Nothing
+        );
         assert_eq!(panel.key(EditKey::Enter, false), Outcome::Close);
         assert_eq!(panel.key(EditKey::Escape, false), Outcome::Close);
     }
@@ -1412,7 +1526,10 @@ mod tests {
         let lines = wrap(font, path, TEXT_PX, value_w());
         assert!(lines.len() > 1);
         for line in &lines {
-            assert!(font.width(line, TEXT_PX) <= value_w(), "{line:?} is too wide");
+            assert!(
+                font.width(line, TEXT_PX) <= value_w(),
+                "{line:?} is too wide"
+            );
         }
         assert!(lines[0].ends_with('\\'), "broke inside a name: {lines:?}");
         assert_eq!(lines.concat(), path, "wrapping lost characters");
@@ -1442,7 +1559,10 @@ mod tests {
     #[test]
     fn line_breaks_in_a_comment_become_spaces() {
         let font = TextFont::embedded();
-        assert_eq!(wrap(font, "one\r\ntwo", TEXT_PX, value_w()), vec!["one  two"]);
+        assert_eq!(
+            wrap(font, "one\r\ntwo", TEXT_PX, value_w()),
+            vec!["one  two"]
+        );
     }
 
     // ---------------------------------------------------------- formatting

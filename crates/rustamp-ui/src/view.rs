@@ -311,11 +311,7 @@ impl MainView {
         if chars.len() <= capacity {
             return self.title.clone();
         }
-        let loop_text: Vec<char> = self
-            .title
-            .chars()
-            .chain(" *** ".chars())
-            .collect();
+        let loop_text: Vec<char> = self.title.chars().chain(" *** ".chars()).collect();
         let start = self.marquee_offset % loop_text.len();
         loop_text
             .iter()

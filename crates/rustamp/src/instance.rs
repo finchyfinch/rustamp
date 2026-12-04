@@ -246,7 +246,11 @@ fn new_token() -> String {
         );
         hasher.finish()
     };
-    format!("{:016x}{:016x}", part(1), part(u64::from(std::process::id())))
+    format!(
+        "{:016x}{:016x}",
+        part(1),
+        part(u64::from(std::process::id()))
+    )
 }
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -260,7 +264,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rustamp-instance-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustamp-instance-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -283,7 +288,10 @@ mod tests {
         let Startup::Primary(first) = claim(&dir, &Request::Show) else {
             panic!("the first copy should become the running one");
         };
-        let files = Request::Enqueue(vec![PathBuf::from("/music/a.mp3"), PathBuf::from("/music/b.ult")]);
+        let files = Request::Enqueue(vec![
+            PathBuf::from("/music/a.mp3"),
+            PathBuf::from("/music/b.ult"),
+        ]);
         assert!(matches!(claim(&dir, &files), Startup::Forwarded));
         assert_eq!(next_request(&first), Some(files));
     }
@@ -305,7 +313,11 @@ mod tests {
         let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = dead.local_addr().unwrap().port();
         drop(dead);
-        let stale = Contact { port, token: "old".into(), pid: 1 };
+        let stale = Contact {
+            port,
+            token: "old".into(),
+            pid: 1,
+        };
         std::fs::write(dir.join(CONTACT_FILE), serde_json::to_vec(&stale).unwrap()).unwrap();
         assert!(matches!(claim(&dir, &Request::Show), Startup::Primary(_)));
     }
@@ -320,7 +332,10 @@ mod tests {
             token: "guessed".into(),
             ..read_contact(&dir).unwrap()
         };
-        assert!(!send(&forged, &Request::Play(vec![PathBuf::from("/evil.mp3")])));
+        assert!(!send(
+            &forged,
+            &Request::Play(vec![PathBuf::from("/evil.mp3")])
+        ));
         assert_eq!(first.try_recv(), None);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(first.try_recv(), None, "nothing arrived late either");
@@ -328,16 +343,36 @@ mod tests {
 
     #[test]
     fn command_lines_become_requests() {
-        let args = |list: &[&str]| list.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(Request::from_args(args(&[])), Request::Show);
         let Request::Play(paths) = Request::from_args(args(&["a.mp3", "b.mp3"])) else {
             panic!("plain files are played");
         };
         assert_eq!(paths.len(), 2);
-        assert!(paths.iter().all(|p| p.is_absolute()), "made absolute: {paths:?}");
-        assert!(matches!(Request::from_args(args(&["--enqueue", "a.mp3"])), Request::Enqueue(_)));
-        assert!(matches!(Request::from_args(args(&["/ADD", "a.mp3"])), Request::Enqueue(_)), "Winamp's switch");
-        assert_eq!(Request::from_args(args(&["--enqueue"])), Request::Show, "nothing to add");
+        assert!(
+            paths.iter().all(|p| p.is_absolute()),
+            "made absolute: {paths:?}"
+        );
+        assert!(matches!(
+            Request::from_args(args(&["--enqueue", "a.mp3"])),
+            Request::Enqueue(_)
+        ));
+        assert!(
+            matches!(
+                Request::from_args(args(&["/ADD", "a.mp3"])),
+                Request::Enqueue(_)
+            ),
+            "Winamp's switch"
+        );
+        assert_eq!(
+            Request::from_args(args(&["--enqueue"])),
+            Request::Show,
+            "nothing to add"
+        );
     }
 
     #[test]
@@ -348,7 +383,11 @@ mod tests {
             Request::Show,
         ] {
             let text = serde_json::to_string(&request).unwrap();
-            assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request, "{text}");
+            assert_eq!(
+                serde_json::from_str::<Request>(&text).unwrap(),
+                request,
+                "{text}"
+            );
         }
     }
 

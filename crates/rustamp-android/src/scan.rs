@@ -36,7 +36,11 @@ impl Cache {
     /// walked and that walk is still fresh.
     fn tracks_under(&mut self, dir: &Path, good_for: Duration) -> Arc<Vec<PathBuf>> {
         if let Some(tracks) = self.fresh(dir, good_for) {
-            log::info!("{} tracks under {} (remembered)", tracks.len(), dir.display());
+            log::info!(
+                "{} tracks under {} (remembered)",
+                tracks.len(),
+                dir.display()
+            );
             return tracks;
         }
         let started = Instant::now();
@@ -132,8 +136,7 @@ mod tests {
     /// A small library, built fresh per test so the tests can run in
     /// parallel.
     fn fixture(tag: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("rustamp-scan-{}-{tag}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rustamp-scan-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("album")).unwrap();
         std::fs::write(root.join("one.mp3"), b"x").unwrap();
@@ -153,7 +156,10 @@ mod tests {
         std::fs::remove_file(root.join("one.mp3")).unwrap();
         let again = cache.tracks_under(&root, GOOD_FOR);
         assert_eq!(again.len(), 2);
-        assert!(Arc::ptr_eq(&first, &again), "the same list, not a copy of it");
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "the same list, not a copy of it"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

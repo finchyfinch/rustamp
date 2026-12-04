@@ -15,7 +15,9 @@ mod tray;
 use std::io::Write;
 
 fn main() -> std::io::Result<()> {
-    let out = std::env::args().nth(1).unwrap_or_else(|| "target/shots".into());
+    let out = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "target/shots".into());
     std::fs::create_dir_all(&out)?;
 
     for size in [16u32, 22, 32, 64, 128] {

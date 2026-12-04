@@ -100,7 +100,7 @@ fn write_instrument(out: &mut Vec<u8>, sample: &super::song::Sample) {
     out.extend_from_slice(&[0u8; 4]); // vibrato type, sweep, depth, rate
     out.extend_from_slice(&0u16.to_le_bytes()); // volume fadeout
     out.extend_from_slice(&0u16.to_le_bytes()); // reserved
-    // Pad out to the header size FT2 declares.
+                                                // Pad out to the header size FT2 declares.
     let written = 29 + 4 + 96 + 48 + 48 + 8 + 2 + 4 + 2 + 2;
     out.extend(std::iter::repeat_n(
         0u8,
@@ -402,8 +402,7 @@ mod tests {
         // The whole point of writing XM is that the existing importer and
         // player accept it, so check that rather than only the byte layout.
         let xm = write(&demo_song());
-        let module = xmrs::prelude::Module::load_xm(&xm)
-            .expect("the XM we wrote should load");
+        let module = xmrs::prelude::Module::load_xm(&xm).expect("the XM we wrote should load");
         assert_eq!(module.name.trim(), "demo");
         assert_eq!(module.instrument.len(), 1);
 

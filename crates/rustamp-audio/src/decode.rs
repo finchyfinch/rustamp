@@ -83,8 +83,8 @@ impl TrackInfo {
 /// Symphonia has no decoder for them; listing them would only offer the user
 /// files that fail to open.
 pub const PCM_EXTENSIONS: &[&str] = &[
-    "mp3", "mp2", "mp1", "m4a", "m4b", "mp4", "aac", "adts", "flac", "ogg", "oga", "wav",
-    "wave", "aiff", "aif", "aifc", "mka", "webm", "caf",
+    "mp3", "mp2", "mp1", "m4a", "m4b", "mp4", "aac", "adts", "flac", "ogg", "oga", "wav", "wave",
+    "aiff", "aif", "aifc", "mka", "webm", "caf",
 ];
 
 /// Every extension the player will open, across all three backends.
@@ -228,9 +228,7 @@ impl PcmDecoder {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
-                Err(SymError::IoError(e))
-                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-                {
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                     self.finished = true;
                     return Ok(None);
                 }
@@ -365,9 +363,7 @@ impl Decoder {
                 options.soundfont.as_deref(),
                 &options.soundfont_search,
             )
-            .ok_or_else(|| {
-                DecodeError::Unsupported(crate::midi::missing_soundfont_message())
-            })?;
+            .ok_or_else(|| DecodeError::Unsupported(crate::midi::missing_soundfont_message()))?;
             Backend::Midi(Box::new(crate::midi::MidiDecoder::open(path, &soundfont)?))
         } else {
             Backend::Pcm(Box::new(PcmDecoder::open(path)?))
@@ -445,7 +441,8 @@ mod tests {
         f.write_all(&sample_rate.to_le_bytes()).unwrap();
         f.write_all(&(sample_rate * bytes_per_frame as u32).to_le_bytes())
             .unwrap();
-        f.write_all(&(bytes_per_frame as u16).to_le_bytes()).unwrap();
+        f.write_all(&(bytes_per_frame as u16).to_le_bytes())
+            .unwrap();
         f.write_all(&16u16.to_le_bytes()).unwrap();
         f.write_all(b"data").unwrap();
         f.write_all(&data_len.to_le_bytes()).unwrap();
@@ -549,7 +546,10 @@ mod tests {
         }
         assert_eq!(total, 10_000 * 2, "expected every interleaved sample");
         assert!(dec.is_finished());
-        assert!(dec.next_block().unwrap().is_none(), "stays at end of stream");
+        assert!(
+            dec.next_block().unwrap().is_none(),
+            "stays at end of stream"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -591,7 +591,10 @@ mod tests {
         while dec.next_block().unwrap().is_some() {}
         assert!(dec.is_finished());
         dec.seek(0.0).unwrap();
-        assert!(!dec.is_finished(), "seek should clear the end-of-stream flag");
+        assert!(
+            !dec.is_finished(),
+            "seek should clear the end-of-stream flag"
+        );
         assert!(dec.next_block().unwrap().is_some());
         let _ = std::fs::remove_file(&path);
     }

@@ -146,8 +146,7 @@ pub fn permission_state(app: &AndroidApp, name: &str) -> Permission {
 pub fn request_permission(app: &AndroidApp, name: &str) {
     let posted = with_env(app, |env, activity| {
         let perm = env.new_string(name)?;
-        let array: JObjectArray =
-            env.new_object_array(1, "java/lang/String", JObject::null())?;
+        let array: JObjectArray = env.new_object_array(1, "java/lang/String", JObject::null())?;
         env.set_object_array_element(&array, 0, &perm)?;
         env.call_method(
             activity,
@@ -339,9 +338,7 @@ fn adopt_android_context(env: &mut JNIEnv, context: &JObject) {
 /// the surface appears or resizes rather than arriving as an event.
 pub fn safe_insets(app: &AndroidApp) -> crate::Insets {
     let found = with_env(app, |env, activity| {
-        let array = env
-            .call_method(activity, "safeInsets", "()[I", &[])?
-            .l()?;
+        let array = env.call_method(activity, "safeInsets", "()[I", &[])?.l()?;
         let array = JIntArray::from(array);
         let mut out = [0i32; 2];
         env.get_int_array_region(&array, 0, &mut out)?;
@@ -363,7 +360,8 @@ pub fn safe_insets(app: &AndroidApp) -> crate::Insets {
 /// to is not something a car can show.
 pub fn has_all_files_access(app: &AndroidApp) -> bool {
     with_env(app, |env, activity| {
-        env.call_method(activity, "hasAllFilesAccess", "()Z", &[])?.z()
+        env.call_method(activity, "hasAllFilesAccess", "()Z", &[])?
+            .z()
     })
     .unwrap_or(false)
 }
@@ -468,9 +466,7 @@ pub fn service_attached() -> bool {
 /// The thread is attached permanently rather than per call: the pump calls
 /// this several times a second, and attaching and detaching each time is far
 /// more work than the call itself.
-fn with_service<T>(
-    f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>,
-) -> Option<T> {
+fn with_service<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Option<T> {
     let vm = VM.get()?;
     let service = SERVICE.get()?;
     let mut env = match vm.attach_current_thread_permanently() {
@@ -683,7 +679,10 @@ pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeTransport(
     log::info!("transport from the system: {action:?}");
     // A panicking lock must not unwind into Java, so a poisoned mutex is
     // recovered rather than unwrapped.
-    ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).push(action);
+    ACTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(action);
 }
 
 /// `PlayerService.nativeSetShuffle` - the shuffle button the session offers
@@ -699,7 +698,10 @@ pub extern "system" fn Java_com_rustamp_spike_PlayerService_nativeSetShuffle(
 ) {
     let action = Action::Shuffle(on != 0);
     log::info!("{action:?} from the system");
-    ACTIONS.lock().unwrap_or_else(|e| e.into_inner()).push(action);
+    ACTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(action);
 }
 
 /// `PlayerService.nativeCollect` - the car's "add to collection" button.
@@ -901,7 +903,10 @@ fn resolve_music_root(env: &mut JNIEnv) -> PathBuf {
         log::warn!("Environment would not give up the Music folder: {e}");
         PathBuf::from(FALLBACK_MUSIC_DIR)
     });
-    log::info!("resolved the Music folder without the window: {}", root.display());
+    log::info!(
+        "resolved the Music folder without the window: {}",
+        root.display()
+    );
     set_music_root(&root);
     root
 }
@@ -983,4 +988,3 @@ pub fn stop_service(app: &AndroidApp) {
         Ok(())
     });
 }
-

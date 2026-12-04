@@ -224,14 +224,16 @@ fn render_peak(decoder: &mut Decoder, seconds: f64) -> (f32, usize) {
 
 fn check_format(name: &str, data: Vec<u8>, codec: &str) {
     let file = TempFile::new(name, data);
-    let mut decoder = Decoder::open(&file.0)
-        .unwrap_or_else(|e| panic!("{name} should open: {e}"));
+    let mut decoder = Decoder::open(&file.0).unwrap_or_else(|e| panic!("{name} should open: {e}"));
 
     let info = decoder.info().clone();
     assert_eq!(info.codec, codec, "{name} reported the wrong format");
     assert_eq!(info.sample_rate, RATE);
     assert_eq!(info.channels, 2, "modules render in stereo");
-    assert_eq!(info.bitrate_kbps, None, "a module is synthesised, not decoded");
+    assert_eq!(
+        info.bitrate_kbps, None,
+        "a module is synthesised, not decoded"
+    );
     let duration = info.duration.expect("a module has a known length");
     assert!(
         duration.as_secs_f64() > 1.0,
@@ -241,7 +243,10 @@ fn check_format(name: &str, data: Vec<u8>, codec: &str) {
     let (peak, frames) = render_peak(&mut decoder, 5.0);
     assert!(frames > 0, "{name} rendered nothing");
     assert!(peak > 0.01, "{name} rendered silence (peak {peak})");
-    assert!(peak <= 1.0, "{name} rendered above full scale (peak {peak})");
+    assert!(
+        peak <= 1.0,
+        "{name} rendered above full scale (peak {peak})"
+    );
 }
 
 #[test]

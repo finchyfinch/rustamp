@@ -68,14 +68,21 @@ fn base_skin_declares_the_stock_playlist_and_vis_colours() {
     let skin = load("base-2.91.wsz");
     assert_eq!(skin.playlist.normal, rustamp_skin::Rgb(0x00, 0xFF, 0x00));
     assert_eq!(skin.playlist.current, rustamp_skin::Rgb(0xFF, 0xFF, 0xFF));
-    assert_eq!(skin.playlist.selected_bg, rustamp_skin::Rgb(0x00, 0x00, 0xC6));
+    assert_eq!(
+        skin.playlist.selected_bg,
+        rustamp_skin::Rgb(0x00, 0x00, 0xC6)
+    );
     assert_eq!(skin.vis.spectrum(0), rustamp_skin::Rgb(239, 49, 16));
 }
 
 #[test]
 fn third_party_skins_load_and_get_completed_from_the_base() {
     let base = load("base-2.91.wsz");
-    for name in ["Green-Dimension-V2.wsz", "TopazAmp1-2.wsz", "XMMS-Turquoise.wsz"] {
+    for name in [
+        "Green-Dimension-V2.wsz",
+        "TopazAmp1-2.wsz",
+        "XMMS-Turquoise.wsz",
+    ] {
         let mut skin = load(name);
         skin.complete_from(&base);
         for sheet in [

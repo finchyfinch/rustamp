@@ -189,7 +189,9 @@ impl Playlist {
         }
         let mut free = (0..len).filter(|&slot| !taken[slot]);
         for slot in map.iter_mut().filter(|slot| **slot == usize::MAX) {
-            *slot = free.next().expect("one free slot for every track that stays");
+            *slot = free
+                .next()
+                .expect("one free slot for every track that stays");
         }
 
         let mut placed: Vec<Option<Track>> = (0..len).map(|_| None).collect();
@@ -350,10 +352,7 @@ fn parse(text: &str, format: PlaylistFormat, base: &Path, name: String) -> Playl
                         .ok()
                         .filter(|s| *s >= 0)
                         .map(|s| Duration::from_secs(s as u64));
-                    pending = Some((
-                        duration,
-                        (!title.is_empty()).then(|| title.to_string()),
-                    ));
+                    pending = Some((duration, (!title.is_empty()).then(|| title.to_string())));
                     continue;
                 }
                 if line.starts_with('#') {
@@ -391,7 +390,8 @@ fn parse(text: &str, format: PlaylistFormat, base: &Path, name: String) -> Playl
                 let key = key.trim().to_ascii_lowercase();
                 let value = value.trim();
                 let split_index = |prefix: &str| -> Option<usize> {
-                    key.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok())
+                    key.strip_prefix(prefix)
+                        .and_then(|n| n.parse::<usize>().ok())
                 };
                 if let Some(n) = split_index("file") {
                     if let Some(path) = resolve(value, base) {
@@ -489,7 +489,12 @@ mod tests {
 
         let text = pl.to_string_in(PlaylistFormat::Pls, None);
         assert!(text.contains("NumberOfEntries=2"));
-        let parsed = parse(&text, PlaylistFormat::Pls, Path::new("/music"), "mix".into());
+        let parsed = parse(
+            &text,
+            PlaylistFormat::Pls,
+            Path::new("/music"),
+            "mix".into(),
+        );
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed.tracks[0].title.as_deref(), Some("First"));
         assert_eq!(parsed.tracks[1].title.as_deref(), Some("Second"));
@@ -513,7 +518,11 @@ mod tests {
 
     #[test]
     fn absolute_entries_are_left_alone() {
-        let abs = if cfg!(windows) { "C:/other/x.mp3" } else { "/other/x.mp3" };
+        let abs = if cfg!(windows) {
+            "C:/other/x.mp3"
+        } else {
+            "/other/x.mp3"
+        };
         let parsed = parse(abs, PlaylistFormat::M3u, Path::new("/m"), "x".into());
         assert_eq!(parsed.tracks[0].path, PathBuf::from(abs));
     }
@@ -612,7 +621,11 @@ mod tests {
         assert_eq!(pl.shift_tracks(&[3, 4], 5), None, "already at the bottom");
         assert_eq!(pl.shift_tracks(&[0], -3), None, "already at the top");
         pl.shift_tracks(&[1], -10).unwrap();
-        assert_eq!(stems(&pl), vec!["b", "a", "c", "d", "e"], "clamped to the top");
+        assert_eq!(
+            stems(&pl),
+            vec!["b", "a", "c", "d", "e"],
+            "clamped to the top"
+        );
     }
 
     #[test]

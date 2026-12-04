@@ -125,7 +125,11 @@ pub fn menu_entries(state: &TrayState) -> Vec<(TrayCommand, String, bool)> {
             state.play_pause_label().to_string(),
             true,
         ),
-        (TrayCommand::Stop, "Stop".into(), state.playing || state.paused),
+        (
+            TrayCommand::Stop,
+            "Stop".into(),
+            state.playing || state.paused,
+        ),
         (TrayCommand::Previous, "Previous".into(), true),
         (TrayCommand::Next, "Next".into(), true),
         (TrayCommand::Quit, "Exit".into(), true),
@@ -377,19 +381,16 @@ mod linux {
     }
 
     impl super::Tray {
-        pub(super) fn start(
-            state: &TrayState,
-            tx: Sender<TrayCommand>,
-        ) -> Result<Backend, String> {
+        pub(super) fn start(state: &TrayState, tx: Sender<TrayCommand>) -> Result<Backend, String> {
             let item = Item {
                 state: state.clone(),
                 tx,
             };
             // This fails when the session has no StatusNotifierWatcher, which
             // is the runtime check for "is there actually a tray here".
-            let handle = item.spawn().map_err(|e| {
-                format!("no StatusNotifierItem host on the session bus ({e})")
-            })?;
+            let handle = item
+                .spawn()
+                .map_err(|e| format!("no StatusNotifierItem host on the session bus ({e})"))?;
             Ok(Backend { handle })
         }
     }
@@ -503,7 +504,10 @@ mod tests {
             playing: true,
             ..Default::default()
         });
-        let stop = playing.iter().find(|(c, ..)| *c == TrayCommand::Stop).unwrap();
+        let stop = playing
+            .iter()
+            .find(|(c, ..)| *c == TrayCommand::Stop)
+            .unwrap();
         assert!(stop.2);
     }
 
@@ -529,7 +533,10 @@ mod tests {
     fn the_tray_icon_comes_from_the_shared_generator() {
         let px = icon_rgba(ICON_SIZE);
         assert_eq!(px.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
-        assert!(px.chunks_exact(4).any(|p| p[3] == 255), "icon is all transparent");
+        assert!(
+            px.chunks_exact(4).any(|p| p[3] == 255),
+            "icon is all transparent"
+        );
     }
 
     #[test]

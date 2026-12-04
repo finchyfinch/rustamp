@@ -29,7 +29,11 @@ fn clutter_bar(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     canvas.blit(skin, spr::CLUTTER_BAR, L::CLUTTER_BAR.x, L::CLUTTER_BAR.y);
     let held = |widget| view.pressed == Some(widget);
     for (lit, sprite, rect) in [
-        (held(Widget::ClutterOptions), spr::CLUTTER_O_DOWN, L::CLUTTER_O),
+        (
+            held(Widget::ClutterOptions),
+            spr::CLUTTER_O_DOWN,
+            L::CLUTTER_O,
+        ),
         (
             held(Widget::ClutterAlwaysOnTop) || view.always_on_top,
             spr::CLUTTER_A_DOWN,
@@ -118,7 +122,8 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     // Volume: a 28-frame well plus a thumb.
     let vol_frame = frame_index(view.volume, spr::VOLUME_FRAMES);
     canvas.blit(skin, spr::volume_well(vol_frame), L::VOLUME.x, L::VOLUME.y);
-    let vol_x = L::VOLUME.x + (view.volume.clamp(0.0, 1.0) * L::VOLUME_TRAVEL as f32).round() as i32;
+    let vol_x =
+        L::VOLUME.x + (view.volume.clamp(0.0, 1.0) * L::VOLUME_TRAVEL as f32).round() as i32;
     canvas.blit(
         skin,
         press(
@@ -157,9 +162,19 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     canvas.blit(
         skin,
         if view.eq_open {
-            press(view.pressed, Widget::EqButton, spr::BTN_EQ_ON, spr::BTN_EQ_ON_DOWN)
+            press(
+                view.pressed,
+                Widget::EqButton,
+                spr::BTN_EQ_ON,
+                spr::BTN_EQ_ON_DOWN,
+            )
         } else {
-            press(view.pressed, Widget::EqButton, spr::BTN_EQ, spr::BTN_EQ_DOWN)
+            press(
+                view.pressed,
+                Widget::EqButton,
+                spr::BTN_EQ,
+                spr::BTN_EQ_DOWN,
+            )
         },
         L::BTN_EQ.x,
         L::BTN_EQ.y,
@@ -167,9 +182,19 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     canvas.blit(
         skin,
         if view.playlist_open {
-            press(view.pressed, Widget::PlaylistButton, spr::BTN_PL_ON, spr::BTN_PL_ON_DOWN)
+            press(
+                view.pressed,
+                Widget::PlaylistButton,
+                spr::BTN_PL_ON,
+                spr::BTN_PL_ON_DOWN,
+            )
         } else {
-            press(view.pressed, Widget::PlaylistButton, spr::BTN_PL, spr::BTN_PL_DOWN)
+            press(
+                view.pressed,
+                Widget::PlaylistButton,
+                spr::BTN_PL,
+                spr::BTN_PL_DOWN,
+            )
         },
         L::BTN_PL.x,
         L::BTN_PL.y,
@@ -178,8 +203,7 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     // Position bar. The thumb is hidden while stopped, as in the original.
     canvas.blit(skin, spr::POS_BG, L::POSITION.x, L::POSITION.y);
     if view.transport != Transport::Stopped && view.duration.is_some() {
-        let x = L::POSITION.x
-            + (view.progress() * L::POSITION_TRAVEL as f32).round() as i32;
+        let x = L::POSITION.x + (view.progress() * L::POSITION_TRAVEL as f32).round() as i32;
         canvas.blit(
             skin,
             press(
@@ -194,12 +218,27 @@ pub fn main_window(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     }
 
     for (widget, up, down, rect) in [
-        (Widget::Previous, spr::BTN_PREV, spr::BTN_PREV_DOWN, L::BTN_PREV),
+        (
+            Widget::Previous,
+            spr::BTN_PREV,
+            spr::BTN_PREV_DOWN,
+            L::BTN_PREV,
+        ),
         (Widget::Play, spr::BTN_PLAY, spr::BTN_PLAY_DOWN, L::BTN_PLAY),
-        (Widget::Pause, spr::BTN_PAUSE, spr::BTN_PAUSE_DOWN, L::BTN_PAUSE),
+        (
+            Widget::Pause,
+            spr::BTN_PAUSE,
+            spr::BTN_PAUSE_DOWN,
+            L::BTN_PAUSE,
+        ),
         (Widget::Stop, spr::BTN_STOP, spr::BTN_STOP_DOWN, L::BTN_STOP),
         (Widget::Next, spr::BTN_NEXT, spr::BTN_NEXT_DOWN, L::BTN_NEXT),
-        (Widget::Eject, spr::BTN_EJECT, spr::BTN_EJECT_DOWN, L::BTN_EJECT),
+        (
+            Widget::Eject,
+            spr::BTN_EJECT,
+            spr::BTN_EJECT_DOWN,
+            L::BTN_EJECT,
+        ),
     ] {
         canvas.blit(skin, press(view.pressed, widget, up, down), rect.x, rect.y);
     }
@@ -249,10 +288,30 @@ fn title_buttons(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
     }
 
     for (widget, up, down, rect) in [
-        (Widget::Options, spr::BTN_OPTIONS, spr::BTN_OPTIONS_DOWN, L::BTN_OPTIONS),
-        (Widget::Minimize, spr::BTN_MINIMIZE, spr::BTN_MINIMIZE_DOWN, L::BTN_MINIMIZE),
-        (Widget::Shade, spr::BTN_SHADE, spr::BTN_SHADE_DOWN, L::BTN_SHADE),
-        (Widget::Close, spr::BTN_CLOSE, spr::BTN_CLOSE_DOWN, L::BTN_CLOSE),
+        (
+            Widget::Options,
+            spr::BTN_OPTIONS,
+            spr::BTN_OPTIONS_DOWN,
+            L::BTN_OPTIONS,
+        ),
+        (
+            Widget::Minimize,
+            spr::BTN_MINIMIZE,
+            spr::BTN_MINIMIZE_DOWN,
+            L::BTN_MINIMIZE,
+        ),
+        (
+            Widget::Shade,
+            spr::BTN_SHADE,
+            spr::BTN_SHADE_DOWN,
+            L::BTN_SHADE,
+        ),
+        (
+            Widget::Close,
+            spr::BTN_CLOSE,
+            spr::BTN_CLOSE_DOWN,
+            L::BTN_CLOSE,
+        ),
     ] {
         if !view.window_buttons && matches!(widget, Widget::Minimize | Widget::Shade) {
             continue;
@@ -282,7 +341,11 @@ fn time_readout(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
         canvas.blit(skin, spr::MINUS_SIGN, L::TIME_MINUS.x, L::TIME_MINUS.y);
     }
     for (i, d) in digits.iter().enumerate() {
-        let sprite = if ex { spr::digit_ex(*d) } else { spr::digit(*d) };
+        let sprite = if ex {
+            spr::digit_ex(*d)
+        } else {
+            spr::digit(*d)
+        };
         canvas.blit(skin, sprite, L::TIME_DIGIT_X[i], L::TIME_DIGIT_Y);
     }
 }
@@ -301,7 +364,12 @@ pub fn main_window_shade(canvas: &mut Canvas, skin: &Skin, view: &MainView) {
         0,
     );
     canvas.blit(skin, spr::BTN_OPTIONS, L::BTN_OPTIONS.x, L::BTN_OPTIONS.y);
-    canvas.blit(skin, spr::BTN_MINIMIZE, L::BTN_MINIMIZE.x, L::BTN_MINIMIZE.y);
+    canvas.blit(
+        skin,
+        spr::BTN_MINIMIZE,
+        L::BTN_MINIMIZE.x,
+        L::BTN_MINIMIZE.y,
+    );
     canvas.blit(skin, spr::BTN_UNSHADE, L::BTN_SHADE.x, L::BTN_SHADE.y);
     canvas.blit(skin, spr::BTN_CLOSE, L::BTN_CLOSE.x, L::BTN_CLOSE.y);
 
@@ -376,9 +444,7 @@ fn spectrum(canvas: &mut Canvas, skin: &Skin, vis: &VisFrame, area: Rect) {
                 SpectrumPalette::Normal => colors.spectrum(spectrum_index(row, rows)),
                 // Colour by height up this bar, so every bar runs the full
                 // ramp regardless of how tall it is.
-                SpectrumPalette::Fire => {
-                    colors.spectrum(spectrum_index(row, pixels.max(1)))
-                }
+                SpectrumPalette::Fire => colors.spectrum(spectrum_index(row, pixels.max(1))),
                 // One flat colour for the whole bar, picked by its height.
                 SpectrumPalette::Lines => {
                     colors.spectrum(spectrum_index(pixels.saturating_sub(1), rows))
@@ -493,7 +559,12 @@ pub fn eq_window(canvas: &mut Canvas, skin: &Skin, view: &EqView) {
     );
     canvas.blit(
         skin,
-        press(view.pressed, Widget::EqClose, spr::EQ_CLOSE, spr::EQ_CLOSE_DOWN),
+        press(
+            view.pressed,
+            Widget::EqClose,
+            spr::EQ_CLOSE,
+            spr::EQ_CLOSE_DOWN,
+        ),
         L::BTN_CLOSE.x,
         L::BTN_CLOSE.y,
     );
@@ -537,7 +608,13 @@ pub fn eq_window(canvas: &mut Canvas, skin: &Skin, view: &EqView) {
 
     eq_graph(canvas, skin, view);
 
-    slider(canvas, skin, L::PREAMP, view.preamp_db, view.pressed == Some(Widget::EqPreamp));
+    slider(
+        canvas,
+        skin,
+        L::PREAMP,
+        view.preamp_db,
+        view.pressed == Some(Widget::EqPreamp),
+    );
     for (i, gain) in view.bands_db.iter().enumerate() {
         slider(
             canvas,
@@ -600,7 +677,11 @@ fn eq_graph(canvas: &mut Canvas, skin: &Skin, view: &EqView) {
         let gain = interpolate_bands(&view.bands_db, col as f32 / (area.w - 1) as f32);
         let row = gain_to_row(gain, area.h);
         let from = previous.unwrap_or(row);
-        let (lo, hi) = if from <= row { (from, row) } else { (row, from) };
+        let (lo, hi) = if from <= row {
+            (from, row)
+        } else {
+            (row, from)
+        };
         for y in lo..=hi {
             canvas.fill_rect(Rect::new(area.x + col, area.y + y, 1, 1), colour_at(y));
         }
@@ -713,7 +794,12 @@ pub fn playlist_window(
         canvas.blit_tiled_h(
             skin,
             spr::PL_BOTTOM_BLANK,
-            Rect::new(sel.x - 4, sel.y - 1, (misc.x + misc.w as i32 + 4 - sel.x + 4) as u32, 20),
+            Rect::new(
+                sel.x - 4,
+                sel.y - 1,
+                (misc.x + misc.w as i32 + 4 - sel.x + 4) as u32,
+                20,
+            ),
         );
     }
 
@@ -797,12 +883,7 @@ pub fn playlist_window(
 }
 
 /// The drop-up menu that opens above one of the playlist's bottom buttons.
-fn draw_playlist_menu(
-    canvas: &mut Canvas,
-    skin: &Skin,
-    layout: PlaylistLayout,
-    menu: Widget,
-) {
+fn draw_playlist_menu(canvas: &mut Canvas, skin: &Skin, layout: PlaylistLayout, menu: Widget) {
     let (anchor, bar, items): (Rect, Sprite, &[Sprite]) = match menu {
         Widget::PlAdd => (
             layout.btn_add(),
@@ -978,7 +1059,12 @@ mod tests {
             peaks: false,
             ..VisStyle::classic()
         };
-        visualizer(&mut c, &skin, &frame(VisKind::Spectrum, style, vec![1.0; 19]), AREA);
+        visualizer(
+            &mut c,
+            &skin,
+            &frame(VisKind::Spectrum, style, vec![1.0; 19]),
+            AREA,
+        );
 
         let lit = lit_columns(&c, AREA, bg(&skin));
         assert_eq!(&lit[..6], &[0, 1, 2, 4, 5, 6], "3px bar then a 1px gap");
@@ -994,7 +1080,12 @@ mod tests {
             peaks: false,
             ..VisStyle::classic()
         };
-        visualizer(&mut c, &skin, &frame(VisKind::Spectrum, style, vec![1.0; 38]), AREA);
+        visualizer(
+            &mut c,
+            &skin,
+            &frame(VisKind::Spectrum, style, vec![1.0; 38]),
+            AREA,
+        );
 
         let lit = lit_columns(&c, AREA, bg(&skin));
         assert_eq!(&lit[..4], &[0, 2, 4, 6]);
@@ -1054,7 +1145,12 @@ mod tests {
             palette: SpectrumPalette::Lines,
             ..VisStyle::classic()
         };
-        visualizer(&mut c, &skin, &frame(VisKind::Spectrum, style, vec![1.0; 19]), AREA);
+        visualizer(
+            &mut c,
+            &skin,
+            &frame(VisKind::Spectrum, style, vec![1.0; 19]),
+            AREA,
+        );
 
         let colours: Vec<u32> = (0..16).map(|y| c.pixel(0, y)).collect();
         assert!(
@@ -1071,8 +1167,17 @@ mod tests {
             peaks: false,
             ..VisStyle::classic()
         };
-        visualizer(&mut c, &skin, &frame(VisKind::Spectrum, style, vec![1.0; 19]), AREA);
-        assert_ne!(c.pixel(0, 0), c.pixel(0, 15), "top and bottom should differ");
+        visualizer(
+            &mut c,
+            &skin,
+            &frame(VisKind::Spectrum, style, vec![1.0; 19]),
+            AREA,
+        );
+        assert_ne!(
+            c.pixel(0, 0),
+            c.pixel(0, 15),
+            "top and bottom should differ"
+        );
     }
 
     #[test]
@@ -1091,7 +1196,12 @@ mod tests {
 
         style.palette = SpectrumPalette::Fire;
         let mut fire = Canvas::new(76, 16);
-        visualizer(&mut fire, &skin, &frame(VisKind::Spectrum, style, bars), AREA);
+        visualizer(
+            &mut fire,
+            &skin,
+            &frame(VisKind::Spectrum, style, bars),
+            AREA,
+        );
 
         // Row 12 is the top of a four-pixel bar: a cold colour under Normal,
         // the hot end of the ramp under Fire.
@@ -1120,7 +1230,12 @@ mod tests {
     fn the_dot_scope_draws_one_pixel_per_column() {
         let skin = vis_skin();
         let mut c = Canvas::new(76, 16);
-        visualizer(&mut c, &skin, &wave_frame(ScopeStyle::Dot, ramp_wave()), AREA);
+        visualizer(
+            &mut c,
+            &skin,
+            &wave_frame(ScopeStyle::Dot, ramp_wave()),
+            AREA,
+        );
         for x in 0..76u32 {
             let lit = (0..16).filter(|y| c.pixel(x, *y) != bg(&skin)).count();
             assert_eq!(lit, 1, "column {x} should carry exactly one dot");
@@ -1131,11 +1246,19 @@ mod tests {
     fn the_line_scope_joins_steep_columns() {
         let skin = vis_skin();
         let mut c = Canvas::new(76, 16);
-        visualizer(&mut c, &skin, &wave_frame(ScopeStyle::Line, ramp_wave()), AREA);
+        visualizer(
+            &mut c,
+            &skin,
+            &wave_frame(ScopeStyle::Line, ramp_wave()),
+            AREA,
+        );
         let total: usize = (0..76u32)
             .map(|x| (0..16).filter(|y| c.pixel(x, *y) != bg(&skin)).count())
             .sum();
-        assert!(total > 76, "a line scope should fill the gaps, drew {total}");
+        assert!(
+            total > 76,
+            "a line scope should fill the gaps, drew {total}"
+        );
     }
 
     #[test]
@@ -1153,7 +1276,12 @@ mod tests {
     fn an_empty_waveform_draws_nothing_but_the_background() {
         let skin = vis_skin();
         let mut c = Canvas::new(76, 16);
-        visualizer(&mut c, &skin, &wave_frame(ScopeStyle::Line, Vec::new()), AREA);
+        visualizer(
+            &mut c,
+            &skin,
+            &wave_frame(ScopeStyle::Line, Vec::new()),
+            AREA,
+        );
         assert!(lit_columns(&c, AREA, bg(&skin)).is_empty());
     }
 
@@ -1276,11 +1404,21 @@ mod tests {
     #[test]
     fn pressed_controls_select_the_depressed_sprite() {
         assert_eq!(
-            press(Some(Widget::Play), Widget::Play, spr::BTN_PLAY, spr::BTN_PLAY_DOWN),
+            press(
+                Some(Widget::Play),
+                Widget::Play,
+                spr::BTN_PLAY,
+                spr::BTN_PLAY_DOWN
+            ),
             spr::BTN_PLAY_DOWN
         );
         assert_eq!(
-            press(Some(Widget::Stop), Widget::Play, spr::BTN_PLAY, spr::BTN_PLAY_DOWN),
+            press(
+                Some(Widget::Stop),
+                Widget::Play,
+                spr::BTN_PLAY,
+                spr::BTN_PLAY_DOWN
+            ),
             spr::BTN_PLAY
         );
         assert_eq!(
@@ -1288,5 +1426,4 @@ mod tests {
             spr::BTN_PLAY
         );
     }
-
 }
