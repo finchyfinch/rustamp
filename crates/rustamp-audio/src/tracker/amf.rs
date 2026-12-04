@@ -49,9 +49,9 @@ pub fn parse(data: &[u8]) -> Result<Song> {
         let stored = if version >= 12 { 32 } else { 16 };
         for chn in 0..stored {
             let pan = r.i8()?;
-            if chn < channels {
+            if let Some(slot) = channel_pan.get_mut(chn) {
                 // 100 is DSMI's surround marker; treat it as centre.
-                channel_pan[chn] = if pan == 100 {
+                *slot = if pan == 100 {
                     128
                 } else {
                     ((pan as i32 + 64) * 2).clamp(0, 255) as u8

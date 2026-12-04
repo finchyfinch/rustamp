@@ -178,7 +178,7 @@ fn normalise(text: &str) -> String {
 fn same_length(a: Option<Duration>, b: Option<Duration>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => {
-            let gap = if a > b { a - b } else { b - a };
+            let gap = a.abs_diff(b);
             gap <= SAME_LENGTH
         }
         // Without both lengths the tags are the only evidence there is.

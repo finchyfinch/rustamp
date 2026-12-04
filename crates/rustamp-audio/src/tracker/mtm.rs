@@ -153,7 +153,9 @@ fn read_sample_data(r: &mut Reader, sample: &mut MtmSample) {
     let raw = r.take_available(sample.byte_len);
     // MultiTracker stores unsigned PCM, unlike MOD's signed samples.
     sample.sample.data = if sample.sixteen_bit {
-        raw.chunks_exact(2)
+        raw.as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| (u16::from_le_bytes([c[0], c[1]]) as i32 - 32_768) as i16)
             .collect()
     } else {

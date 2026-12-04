@@ -292,7 +292,7 @@ fn run_scan(
             }
             seen.push(path);
 
-            if found % 25 == 0 {
+            if found.is_multiple_of(25) {
                 let _ = tx.send(ScanEvent::Progress { found, read });
             }
         }

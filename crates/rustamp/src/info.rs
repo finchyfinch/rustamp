@@ -119,8 +119,8 @@ pub enum EditKey {
 pub enum Outcome {
     Nothing,
     Close,
-    /// Write these fields into the file.
-    Save(TagFields),
+    /// Write these fields into the file. Boxed: it dwarfs the other variants.
+    Save(Box<TagFields>),
     /// Put this on the clipboard.
     Copy(String),
 }
@@ -349,7 +349,7 @@ impl Editor {
 
     fn caret_visible(&self, now: Instant) -> bool {
         let elapsed = now.saturating_duration_since(self.blink_from).as_millis();
-        (elapsed / BLINK.as_millis()) % 2 == 0
+        (elapsed / BLINK.as_millis()).is_multiple_of(2)
     }
 }
 
@@ -362,6 +362,7 @@ pub struct InfoPanel {
 }
 
 impl InfoPanel {
+    #[cfg(test)]
     pub fn is_editable(&self) -> bool {
         self.editor.is_some()
     }
@@ -424,6 +425,7 @@ impl InfoPanel {
     }
 
     /// The edit box of tag field `field`.
+    #[cfg(test)]
     pub fn field_box(&self, field: usize) -> Option<Rect> {
         self.lines
             .iter()
@@ -517,7 +519,7 @@ impl InfoPanel {
             return Outcome::Close;
         }
         match editor.fields.validate() {
-            Ok(()) => Outcome::Save(editor.fields.clone()),
+            Ok(()) => Outcome::Save(Box::new(editor.fields.clone())),
             Err(e) => {
                 if let Some(field) = e.field_index() {
                     let all = LineEdit::all(editor.fields.get(field));
@@ -976,7 +978,7 @@ fn group_digits(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -1203,7 +1205,10 @@ mod tests {
             title: "Teardrop!".into(),
             ..fields()
         };
-        assert_eq!(panel.key(EditKey::Enter, false), Outcome::Save(expected));
+        assert_eq!(
+            panel.key(EditKey::Enter, false),
+            Outcome::Save(Box::new(expected))
+        );
     }
 
     #[test]

@@ -25,7 +25,7 @@ fn main() -> std::io::Result<()> {
         for (name, bg) in [("light", [235u8, 235, 235]), ("dark", [32u8, 32, 32])] {
             let mut buf = Vec::new();
             write!(buf, "P6\n{size} {size}\n255\n")?;
-            for px in rgba.chunks_exact(4) {
+            for px in rgba.as_chunks::<4>().0 {
                 let a = px[3] as u32;
                 for channel in 0..3 {
                     let v = (px[channel] as u32 * a + bg[channel] as u32 * (255 - a)) / 255;

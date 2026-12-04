@@ -501,6 +501,8 @@ mod tests {
     }
 
     #[test]
+    // One assignment per field keeps "every field" checkable at a glance.
+    #[allow(clippy::field_reassign_with_default)]
     fn saving_and_loading_round_trips_every_field() {
         let path = temp_file("roundtrip.json");
         let mut config = Config::default();
@@ -630,12 +632,14 @@ mod tests {
 
     #[test]
     fn visualiser_settings_convert_to_renderer_types() {
-        let mut c = Config::default();
-        c.vis = VisSetting::VuMeter;
-        c.vis_bars = BarSetting::Thin;
-        c.vis_palette = PaletteSetting::Fire;
-        c.vis_scope = ScopeSetting::Solid;
-        c.vis_peaks = false;
+        let c = Config {
+            vis: VisSetting::VuMeter,
+            vis_bars: BarSetting::Thin,
+            vis_palette: PaletteSetting::Fire,
+            vis_scope: ScopeSetting::Solid,
+            vis_peaks: false,
+            ..Default::default()
+        };
 
         assert_eq!(VisKind::from(c.vis), VisKind::VuMeter);
         let style = c.vis_style();
@@ -648,12 +652,14 @@ mod tests {
     #[test]
     fn visualiser_settings_round_trip_through_the_file() {
         let path = temp_file("vis.json");
-        let mut config = Config::default();
-        config.vis = VisSetting::Oscilloscope;
-        config.vis_bars = BarSetting::Thin;
-        config.vis_palette = PaletteSetting::Lines;
-        config.vis_scope = ScopeSetting::Dot;
-        config.vis_peaks = false;
+        let config = Config {
+            vis: VisSetting::Oscilloscope,
+            vis_bars: BarSetting::Thin,
+            vis_palette: PaletteSetting::Lines,
+            vis_scope: ScopeSetting::Dot,
+            vis_peaks: false,
+            ..Default::default()
+        };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path), config);
     }

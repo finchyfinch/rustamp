@@ -197,7 +197,7 @@ impl TrackerDecoder {
             return Ok(None);
         }
         // A partial block at the end must still be a whole number of frames.
-        if self.buffer.len() % 2 != 0 {
+        if !self.buffer.len().is_multiple_of(2) {
             self.buffer.pop();
         }
         Ok(Some(&self.buffer))

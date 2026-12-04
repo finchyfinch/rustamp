@@ -303,8 +303,8 @@ impl Analyzer {
 
         let mut re = [0f32; FFT_SIZE];
         let mut im = [0f32; FFT_SIZE];
-        for i in 0..FFT_SIZE {
-            re[i] = self.window[i] * self.hann[i];
+        for ((out, sample), weight) in re.iter_mut().zip(&self.window).zip(&self.hann) {
+            *out = sample * weight;
         }
         fft_in_place(&mut re, &mut im);
 

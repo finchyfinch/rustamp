@@ -118,11 +118,7 @@ fn needs_update(shown: Option<&Shown>, status: Status, position: Duration, now: 
         Some(shown) if shown.status != status => true,
         Some(shown) => {
             let expected = shown.expected(now);
-            let drift = if expected > position {
-                expected - position
-            } else {
-                position - expected
-            };
+            let drift = expected.abs_diff(position);
             drift > POSITION_SLACK
         }
     }

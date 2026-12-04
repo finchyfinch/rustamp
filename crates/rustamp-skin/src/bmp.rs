@@ -258,7 +258,7 @@ fn decode_raw(
 ) {
     let w = h.width as usize;
     let bpp = h.bpp as usize;
-    let stride = ((w * bpp + 31) / 32) * 4;
+    let stride = (w * bpp).div_ceil(32) * 4;
     let (rs, rm, gs, gm, bs, bm, as_, am) = match h.masks {
         Some([r, g, b, a]) => {
             let (rs, rm) = mask_info(r);
@@ -418,7 +418,7 @@ fn decode_rle(
                         put(x, y, idx, px);
                         x += 1;
                     }
-                    (n + 1) / 2
+                    n.div_ceil(2)
                 } else {
                     for i in 0..n {
                         put(x, y, data.get(p + i).copied().unwrap_or(0) as usize, px);
@@ -438,7 +438,7 @@ mod tests {
 
     /// Build a minimal 24-bit BOTTOM-UP BMP with the given rows of RGB triples.
     fn bmp24(w: i32, h: i32, rows_bottom_up: &[&[(u8, u8, u8)]]) -> Vec<u8> {
-        let stride = ((w as usize * 24 + 31) / 32) * 4;
+        let stride = (w as usize * 24).div_ceil(32) * 4;
         let mut out = vec![0u8; 14 + 40];
         out[0..2].copy_from_slice(b"BM");
         out[10..14].copy_from_slice(&(54u32).to_le_bytes());

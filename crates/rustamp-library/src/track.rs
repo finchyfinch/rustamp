@@ -185,10 +185,7 @@ pub fn read_cover(path: &Path) -> Option<Vec<u8>> {
         let Some(rank) = COVER_FILE_NAMES.iter().position(|n| *n == stem) else {
             continue;
         };
-        if best
-            .as_ref()
-            .map_or(true, |(best_rank, _)| rank < *best_rank)
-        {
+        if best.as_ref().is_none_or(|(best_rank, _)| rank < *best_rank) {
             best = Some((rank, file));
         }
     }

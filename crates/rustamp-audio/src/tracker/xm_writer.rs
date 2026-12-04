@@ -333,7 +333,9 @@ mod tests {
         // Find the sample data: it is the last 8 bytes for four 16-bit values.
         let tail = &xm[xm.len() - 8..];
         let deltas: Vec<i16> = tail
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         assert_eq!(deltas, vec![0, 100, 0, -50]);

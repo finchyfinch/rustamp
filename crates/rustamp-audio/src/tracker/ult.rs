@@ -189,7 +189,9 @@ fn read_sample_header(r: &mut Reader, version: u8) -> Result<UltSample> {
 fn read_sample_data(r: &mut Reader, sample: &mut UltSample) {
     let raw = r.take_available(sample.byte_len);
     sample.sample.data = if sample.sixteen_bit {
-        raw.chunks_exact(2)
+        raw.as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect()
     } else {
@@ -256,10 +258,9 @@ fn apply_effects(cell: &mut Cell, low: Effect, high: Effect) {
     }
     // Whatever is left takes the effect column; a second survivor is dropped,
     // which is what any XM-targeting converter has to do.
-    for slot in effects.iter().flatten() {
-        cell.effect = slot.0;
-        cell.param = slot.1;
-        break;
+    if let Some((effect, param)) = effects.iter().flatten().next() {
+        cell.effect = *effect;
+        cell.param = *param;
     }
 }
 

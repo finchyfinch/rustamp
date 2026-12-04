@@ -534,7 +534,7 @@ mod tests {
         let px = icon_rgba(ICON_SIZE);
         assert_eq!(px.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
         assert!(
-            px.chunks_exact(4).any(|p| p[3] == 255),
+            px.as_chunks::<4>().0.iter().any(|p| p[3] == 255),
             "icon is all transparent"
         );
     }

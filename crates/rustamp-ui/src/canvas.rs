@@ -110,6 +110,9 @@ impl Canvas {
     ///
     /// Fully transparent source pixels are skipped so partial skins do not
     /// punch holes in the window background.
+    // A source rectangle and a destination point, the same eight values as
+    // BitBlt; grouping them into structs would only rename them.
+    #[allow(clippy::too_many_arguments)]
     pub fn blit_image(&mut self, src: &Image, sx: u32, sy: u32, w: u32, h: u32, dx: i32, dy: i32) {
         for row in 0..h {
             let syy = sy + row;

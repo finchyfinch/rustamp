@@ -246,7 +246,7 @@ impl Pipeline {
             self.handoffs.pop_back();
             flushed.next = Some(incoming.source.path);
         }
-        flushed.adopted = self.handoffs.drain(..).last();
+        flushed.adopted = self.handoffs.drain(..).next_back();
         self.pending.clear();
         self.draining = false;
         self.pushed = played;

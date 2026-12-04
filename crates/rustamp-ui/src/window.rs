@@ -25,7 +25,7 @@ use crate::text::Surface;
 /// every other pixel row twice as tall.
 pub fn scale_for(scale_factor: f64) -> u32 {
     // Round half up, and never go below 1.
-    (scale_factor + 0.5).floor().max(1.0).min(8.0) as u32
+    (scale_factor + 0.5).floor().clamp(1.0, 8.0) as u32
 }
 
 /// The largest zoom the user can ask for on top of the display scale.
@@ -530,7 +530,7 @@ mod tests {
         blit_scaled(&canvas, &mut dst, w, h, 2);
         assert_eq!(dst[0], 0xFFFF_0000);
         assert_eq!(dst[1], 0xFFFF_0000);
-        assert_eq!(dst[(1 * w) as usize], 0xFFFF_0000);
+        assert_eq!(dst[w as usize], 0xFFFF_0000);
         assert_eq!(dst[(3 * w + 3) as usize], 0xFF00_00FF);
     }
 

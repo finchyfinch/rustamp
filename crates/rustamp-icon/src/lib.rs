@@ -163,7 +163,7 @@ fn distance_to_outline(x: f32, y: f32, points: &[(f32, f32)]) -> f32 {
 /// Convert RGBA to the ARGB32 big-endian layout StatusNotifierItem wants.
 pub fn rgba_to_argb32(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
-    for chunk in rgba.chunks_exact(4) {
+    for chunk in rgba.as_chunks::<4>().0 {
         out.push(chunk[3]); // A
         out.push(chunk[0]); // R
         out.push(chunk[1]); // G
@@ -246,7 +246,7 @@ fn dib(size: u32) -> Vec<u8> {
 
     // The AND mask is ignored for 32-bit icons but must be present and
     // correctly sized; zeroed means "use the alpha channel".
-    let mask_stride = ((size as usize + 31) / 32) * 4;
+    let mask_stride = (size as usize).div_ceil(32) * 4;
     out.extend(std::iter::repeat_n(0u8, mask_stride * size as usize));
     out
 }
@@ -353,7 +353,7 @@ mod tests {
             assert_eq!(u32_at(&ico, offset + 4), *size, "width");
             assert_eq!(u32_at(&ico, offset + 8), size * 2, "doubled height");
 
-            let mask_stride = ((*size as usize + 31) / 32) * 4;
+            let mask_stride = (*size as usize).div_ceil(32) * 4;
             let expected = 40 + (size * size * 4) as usize + mask_stride * *size as usize;
             assert_eq!(length, expected, "size {size} image length");
         }

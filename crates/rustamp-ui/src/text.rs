@@ -80,10 +80,12 @@ fn blend(dst: u32, src: u32, coverage: u8) -> u32 {
     0xFF00_0000 | (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
+/// Rasterised glyphs, keyed by character and size in 1/64ths of a pixel.
+type GlyphCache = HashMap<(char, u32), (Metrics, Vec<u8>)>;
+
 pub struct TextFont {
     font: Font,
-    /// Rasterised glyphs, keyed by character and size in 1/64ths of a pixel.
-    glyphs: Mutex<HashMap<(char, u32), (Metrics, Vec<u8>)>>,
+    glyphs: Mutex<GlyphCache>,
 }
 
 impl TextFont {

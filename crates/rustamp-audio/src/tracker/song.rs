@@ -269,8 +269,10 @@ mod tests {
 
     #[test]
     fn a_zero_rate_is_ignored_rather_than_producing_infinities() {
-        let mut s = Sample::default();
-        s.relative_note = 3;
+        let mut s = Sample {
+            relative_note: 3,
+            ..Default::default()
+        };
         s.set_c5_speed(0);
         assert_eq!(s.relative_note, 3, "the existing value should stand");
     }

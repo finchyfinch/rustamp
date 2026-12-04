@@ -467,24 +467,30 @@ mod tests {
 
     #[test]
     fn a_short_title_is_shown_as_is_and_does_not_scroll() {
-        let mut v = MainView::default();
-        v.title = "Air - Sexy Boy".into();
+        let v = MainView {
+            title: "Air - Sexy Boy".into(),
+            ..Default::default()
+        };
         assert_eq!(v.marquee_text(30), "Air - Sexy Boy");
         assert!(!v.marquee_scrolls(30));
     }
 
     #[test]
     fn a_long_title_is_truncated_to_the_display_width() {
-        let mut v = MainView::default();
-        v.title = "1. Diablo Swing Orchestra - Heroines From The Deep".into();
+        let v = MainView {
+            title: "1. Diablo Swing Orchestra - Heroines From The Deep".into(),
+            ..Default::default()
+        };
         assert!(v.marquee_scrolls(30));
         assert_eq!(v.marquee_text(30).chars().count(), 30);
     }
 
     #[test]
     fn the_marquee_advances_by_one_character_per_step() {
-        let mut v = MainView::default();
-        v.title = "abcdefghijklmnopqrstuvwxyz0123456789".into();
+        let mut v = MainView {
+            title: "abcdefghijklmnopqrstuvwxyz0123456789".into(),
+            ..Default::default()
+        };
         let first = v.marquee_text(10);
         v.marquee_offset = 1;
         let second = v.marquee_text(10);
@@ -494,8 +500,10 @@ mod tests {
 
     #[test]
     fn the_marquee_wraps_around_forever() {
-        let mut v = MainView::default();
-        v.title = "abcdefghijklmnopqrstuvwxyz0123456789".into();
+        let mut v = MainView {
+            title: "abcdefghijklmnopqrstuvwxyz0123456789".into(),
+            ..Default::default()
+        };
         // Far past the end of the string; must not panic or come back empty.
         v.marquee_offset = 100_000;
         assert_eq!(v.marquee_text(10).chars().count(), 10);
@@ -503,8 +511,10 @@ mod tests {
 
     #[test]
     fn a_zero_width_marquee_draws_nothing() {
-        let mut v = MainView::default();
-        v.title = "anything".into();
+        let v = MainView {
+            title: "anything".into(),
+            ..Default::default()
+        };
         assert_eq!(v.marquee_text(0), "");
     }
 }

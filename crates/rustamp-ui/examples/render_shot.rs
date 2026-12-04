@@ -5,6 +5,9 @@
 //! `reference/screenshots`.
 //!
 //!     cargo run -p rustamp-ui --example render_shot -- assets/skins/base-2.91.wsz out/
+//!
+//! Add `--rebrand` to show the base skin the way the player shows its built-in
+//! copy, with RUSTAMP in the title bars.
 
 use std::io::Write;
 use std::path::Path;
@@ -38,24 +41,27 @@ fn demo_vis() -> VisFrame {
         ..Default::default()
     };
     // A plausible-looking spectrum so the analyser is visible in the shot.
-    for i in 0..BARS {
-        let t = i as f32 / BARS as f32;
-        vis.bars[i] = (1.0 - t).powf(1.6) * 0.9 + 0.05;
-        vis.peaks[i] = (vis.bars[i] + 0.12).min(1.0);
-    }
+    vis.bars = (0..BARS)
+        .map(|i| (1.0 - i as f32 / BARS as f32).powf(1.6) * 0.9 + 0.05)
+        .collect();
+    vis.peaks = vis.bars.iter().map(|b| (b + 0.12).min(1.0)).collect();
     vis
 }
 
 fn main() -> std::io::Result<()> {
-    let mut args = std::env::args().skip(1);
+    let rebrand = std::env::args().any(|a| a == "--rebrand");
+    let mut args = std::env::args().skip(1).filter(|a| a != "--rebrand");
     let skin_path = args
         .next()
         .unwrap_or_else(|| "assets/skins/base-2.91.wsz".to_string());
     let out_dir = args.next().unwrap_or_else(|| "target/shots".to_string());
     let out_dir = Path::new(&out_dir);
 
-    let skin = Skin::load(Path::new(&skin_path))
+    let mut skin = Skin::load(Path::new(&skin_path))
         .unwrap_or_else(|e| panic!("could not load {skin_path}: {e}"));
+    if rebrand {
+        rustamp_skin::rebrand::rebrand(&mut skin);
+    }
     let stem = Path::new(&skin_path)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())

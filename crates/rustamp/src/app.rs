@@ -2020,7 +2020,7 @@ impl App {
         self.main_view.position = self.engine.position();
         self.main_view.duration = self.engine.duration();
         let rate = self.engine.sample_rate();
-        self.main_view.khz = (rate > 0).then(|| rate / 1000);
+        self.main_view.khz = (rate > 0).then_some(rate / 1000);
         let bitrate = self.engine.bitrate_kbps();
         self.main_view.kbps = (bitrate > 0).then_some(bitrate);
         self.main_view.stereo = self.engine.channels() >= 2;
@@ -3535,7 +3535,7 @@ impl App {
         match outcome {
             Outcome::Nothing => {}
             Outcome::Close => self.info = None,
-            Outcome::Save(fields) => self.save_tags(fields),
+            Outcome::Save(fields) => self.save_tags(*fields),
             Outcome::Copy(text) => {
                 if let Some(clipboard) = self.clipboard() {
                     let _ = clipboard.set_text(text);

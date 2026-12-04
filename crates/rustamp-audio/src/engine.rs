@@ -843,7 +843,7 @@ fn pick_config(
         .filter(|c| c.channels() == channels && in_range(c))
         .max_by_key(|c| (c.sample_format() == cpal::SampleFormat::F32) as u8);
     if let Some(c) = exact {
-        return Some(c.clone().with_sample_rate(rate));
+        return Some((*c).with_sample_rate(rate));
     }
     // Otherwise any config that covers the rate, preferring stereo.
     let any = supported.iter().filter(|c| in_range(c)).max_by_key(|c| {
@@ -852,7 +852,7 @@ fn pick_config(
             (c.sample_format() == cpal::SampleFormat::F32) as u8,
         )
     })?;
-    Some(any.clone().with_sample_rate(rate))
+    Some((*any).with_sample_rate(rate))
 }
 
 fn build_stream(

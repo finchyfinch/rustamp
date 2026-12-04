@@ -267,7 +267,7 @@ impl PcmDecoder {
                     buf.copy_interleaved_ref(audio);
                     // Empty blocks are legal (e.g. fully trimmed by gapless
                     // padding); keep pulling packets rather than reporting EOF.
-                    if buf.len() == 0 {
+                    if buf.is_empty() {
                         continue;
                     }
                     return Ok(Some(self.sample_buf.as_ref().unwrap().samples()));

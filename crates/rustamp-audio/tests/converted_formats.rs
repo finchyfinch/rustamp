@@ -115,8 +115,8 @@ fn build_mtm() -> Vec<u8> {
     for row in 0..64 {
         if row % 16 == 0 {
             // Note index 36 in the top six bits, sample 1 across both bytes.
-            out.push((36u8 << 2) | 0);
-            out.push((1u8 << 4) | 0);
+            out.push(36u8 << 2);
+            out.push(1u8 << 4);
             out.push(0);
         } else {
             out.extend_from_slice(&[0, 0, 0]);
