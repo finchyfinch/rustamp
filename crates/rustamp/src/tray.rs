@@ -18,6 +18,9 @@
 use std::sync::mpsc::Receiver;
 
 /// What the user asked for from the tray.
+// Linux's tray (ksni) wires each menu item straight to a command, so it has
+// no use for the string ids or a Play item of its own.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TrayCommand {
     /// Show the windows if hidden, hide them if visible.
@@ -30,6 +33,7 @@ pub enum TrayCommand {
     Quit,
 }
 
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 impl TrayCommand {
     /// The stable identifier used for platform menu items.
     pub fn id(self) -> &'static str {

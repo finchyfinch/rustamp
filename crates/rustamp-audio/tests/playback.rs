@@ -51,7 +51,16 @@ fn temp_wav(name: &str, seconds: f32) -> PathBuf {
 }
 
 /// True when this machine has an output device we can actually open.
+///
+/// Hosted CI runners are skipped outright: they list a default device that
+/// cannot be opened (Linux has no ALSA card behind it, and on Windows opening
+/// it kills the test process), so the device list cannot be trusted there.
+/// Set `RUSTAMP_AUDIO_TESTS=1` to run these anyway on a runner with real audio.
 fn has_audio_output() -> bool {
+    let forced = std::env::var_os("RUSTAMP_AUDIO_TESTS").is_some_and(|v| v == "1");
+    if std::env::var_os("CI").is_some() && !forced {
+        return false;
+    }
     !output_devices().is_empty()
 }
 
