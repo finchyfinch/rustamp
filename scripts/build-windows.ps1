@@ -54,6 +54,8 @@ Copy-Item "LICENSE" $stage -ErrorAction SilentlyContinue
 # from in Options -> Skins.
 Get-ChildItem "assets\skins\*.wsz" -ErrorAction SilentlyContinue |
     Copy-Item -Destination (Join-Path $stage "skins")
+# Who made each skin, and on what terms.
+Copy-Item "assets\skins\README.md" (Join-Path $stage "skins") -ErrorAction SilentlyContinue
 # The General MIDI SoundFont, so .mid files play without any setup. It is
 # GPL-licensed data shipped alongside the program, not linked into it.
 Get-ChildItem "assets\soundfont\*" -ErrorAction SilentlyContinue |

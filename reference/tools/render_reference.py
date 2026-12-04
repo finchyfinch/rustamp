@@ -4,7 +4,7 @@ straight out of a .wsz skin, using the documented sprite map + layout.
 This is the ground truth the Rust renderer in crates/rustamp-ui is written
 against: if RustAmp's output differs from these PNGs, RustAmp is wrong.
 
-    python render_reference.py ../skins/base-2.91.wsz ../screenshots
+    python render_reference.py ../../assets/skins/base-2.91.wsz ../screenshots
 """
 import io
 import os
@@ -369,7 +369,7 @@ def render_playlist(sk, tracks, w=275, h=232):
 
 
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else "../skins/base-2.91.wsz"
+    src = sys.argv[1] if len(sys.argv) > 1 else "../../assets/skins/base-2.91.wsz"
     out = sys.argv[2] if len(sys.argv) > 2 else "../screenshots"
     os.makedirs(out, exist_ok=True)
     sk = Skin(src)

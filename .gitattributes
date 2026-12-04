@@ -1,0 +1,16 @@
+# Normalise text to LF in the repository; each platform checks out its own.
+* text=auto
+
+# Windows scripts keep CRLF so PowerShell and cmd are happy with them.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+
+# Shell scripts must stay LF or they will not run.
+*.sh text eol=lf
+
+# Binary assets.
+*.wsz binary
+*.sf2 binary
+*.ttf binary
+*.png binary
+*.ico binary

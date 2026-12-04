@@ -78,6 +78,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/skins" "$APP/Contents/Ma
 cp "$BIN" "$APP/Contents/MacOS/rustamp"
 chmod +x "$APP/Contents/MacOS/rustamp"
 cp -f assets/skins/*.wsz "$APP/Contents/Resources/skins/" 2>/dev/null || true
+cp -f assets/skins/README.md "$APP/Contents/Resources/skins/" 2>/dev/null || true
+cp -f LICENSE "$APP/Contents/Resources/" 2>/dev/null || true
 # Beside the executable, which is where the player looks for it.
 cp -f assets/soundfont/* "$APP/Contents/MacOS/soundfont/" 2>/dev/null || true
 # The tag editor's font is compiled into the binary; its licence (OFL) has to

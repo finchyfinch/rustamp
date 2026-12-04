@@ -11,8 +11,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rustamp.spike"
-    android:versionCode="1"
-    android:versionName="0.1.0-spike">
+    android:versionCode="2"
+    android:versionName="0.1.1">
 
     <!--
       Android 13 split storage permissions by media type. Below that there was

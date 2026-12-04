@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# Build and sign the Android spike APK without Gradle.
+# Build and sign the Android APK without Gradle.
 #
-# NativeActivity is a framework class and the manifest sets hasCode="false",
-# so the APK carries no classes.dex and nothing Java or Kotlin needs
-# compiling. That means the whole package can be assembled with the SDK's own
-# command-line tools: aapt2 to turn the manifest into an APK, jar to add the
-# native libraries, then zipalign and apksigner.
+# The player itself is Rust behind a NativeActivity. The only Java is three
+# small classes (the activity, and the service that carries the MediaSession
+# and Android Auto's browse tree), so the whole package is assembled with the
+# SDK's own command-line tools: javac and d8 for those classes, aapt2 for the
+# manifest and resources, then zipalign and apksigner.
 #
 # Usage:  scripts/build-android-spike.sh [abi ...]      (default: both)
 #

@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "rustamp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arboard",
  "directories",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "rustamp-android"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "android_logger",
  "jni 0.21.1",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "rustamp-audio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "rustysynth",
@@ -2624,11 +2624,11 @@ dependencies = [
 
 [[package]]
 name = "rustamp-icon"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rustamp-library"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lofty",
  "serde",
@@ -2638,14 +2638,14 @@ dependencies = [
 
 [[package]]
 name = "rustamp-skin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "zip",
 ]
 
 [[package]]
 name = "rustamp-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fontdue",
  "rustamp-skin",

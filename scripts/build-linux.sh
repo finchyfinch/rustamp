@@ -77,6 +77,7 @@ cp "$BIN" "$STAGE/"
 cp -f README.md "$STAGE/" 2>/dev/null || true
 cp -f LICENSE "$STAGE/" 2>/dev/null || true
 cp -f assets/skins/*.wsz "$STAGE/skins/" 2>/dev/null || true
+cp -f assets/skins/README.md "$STAGE/skins/" 2>/dev/null || true
 # The General MIDI SoundFont, so .mid files play without any setup. It is
 # GPL-licensed data shipped alongside the program, not linked into it.
 cp -f assets/soundfont/* "$STAGE/soundfont/" 2>/dev/null || true

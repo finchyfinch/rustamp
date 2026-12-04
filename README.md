@@ -1,14 +1,25 @@
 # RustAmp
 
+[![CI](https://github.com/finchyfinch/rustamp/actions/workflows/ci.yml/badge.svg)](https://github.com/finchyfinch/rustamp/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/finchyfinch/rustamp)](https://github.com/finchyfinch/rustamp/releases/latest)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange.svg)
+
 A cross-platform music player in Rust that reproduces the classic Winamp 2
 interface — the same 275×116 window, the same sprite layout, and the same
-`.wsz` skins.
+`.wsz` skins — on Windows, macOS, Linux and Android.
 
-![RustAmp with the base skin](reference/screenshots/base-2.91-stack.png)
+<p align="center">
+  <img src="docs/images/rustamp.png" alt="RustAmp's main, equalizer and playlist windows in the default skin" width="330">
+</p>
 
 The layout is not an approximation. Every widget rectangle is Winamp 2.x's own,
 so a skin authored against the original template lines up exactly. The
-screenshot above is RustAmp's renderer drawing the stock Winamp 2.91 skin.
+screenshot above is RustAmp's own software renderer.
+
+**[Download the latest release](https://github.com/finchyfinch/rustamp/releases/latest)**
+— a portable Windows build and an Android APK. On macOS and Linux, build it
+from source with one command (below).
 
 ---
 
@@ -157,6 +168,33 @@ the XDG desktop portal over D-Bus, so there is **no GTK or Qt dependency**.
 
 A Flatpak manifest is in [`packaging/flatpak`](packaging/flatpak) if you would
 rather have one, but the native build is the recommended way.
+
+### Android
+
+The same renderer and audio engine run on Android 8.0 and later, as a
+portrait stack of the three windows. It plays in the background with lock-screen
+and notification controls, resumes where it left off, keeps playlists in the
+phone's Music folder, and works as a media app in **Android Auto**, browsable
+from the car's screen.
+
+<p align="center">
+  <img src="packaging/android/screenshots/dhu-now-playing.png" alt="RustAmp playing in Android Auto" width="600">
+</p>
+
+The APK is built without Gradle, from the SDK's command-line tools. You need the
+Android SDK (build-tools 35, platform 35), NDK 28 and
+[cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
+
+```bash
+./scripts/build-android-spike.sh        # writes packaging/android/build/rustamp-spike.apk
+adb install -r packaging/android/build/rustamp-spike.apk
+```
+
+The Android port is newer than the desktop one and still carries its original
+"spike" package name (`com.rustamp.spike`), kept so existing installs update in
+place. Builds are signed with a local debug key. Android Auto lists sideloaded
+media apps only after **Unknown sources** is turned on in its developer
+settings.
 
 ---
 
@@ -376,8 +414,8 @@ working without touching the setting.
 
 ## How it is put together
 
-Five crates, so the parts that matter can be tested without a window or a sound
-card:
+Seven crates, so the parts that matter can be tested without a window or a
+sound card:
 
 | Crate | What it does |
 | --- | --- |
@@ -387,6 +425,7 @@ card:
 | `rustamp-library` | Folder scanning, tag reading, playlists, and the shuffle/repeat play queue |
 | `rustamp-ui` | The software renderer, layout, hit testing, window snapping, the window shell, and full-resolution text in the embedded font |
 | `rustamp` | Settings, menus, File Info and the tag editor, and the event loop that wires it together |
+| `rustamp-android` | The Android front end: touch input, the background player, the MediaSession and Android Auto's browse tree |
 
 Three threads carry audio: the UI thread only ever reads atomics, a worker
 thread decodes and filters into a lock-free ring buffer, and cpal's callback
@@ -398,7 +437,7 @@ drains that ring. Nothing in the callback allocates or locks.
 cargo test --workspace
 ```
 
-573 tests. The interesting ones measure real behaviour rather than restating the
+About 660 tests, run on Linux, Windows and macOS by CI. The interesting ones measure real behaviour rather than restating the
 code: the equalizer is checked by pushing sine waves through it and measuring
 the gain at each band's centre frequency; the resampler by confirming a tone
 keeps its frequency and amplitude and that out-of-band content is rejected
@@ -423,7 +462,7 @@ itself on a machine with no sound card.
 To see the renderer's output without running the app:
 
 ```bash
-cargo run -p rustamp-ui --example render_shot -- assets/skins/base-2.91.wsz out/
+cargo run -p rustamp-ui --example render_shot -- assets/skins/base-2.91.wsz out/ --rebrand
 cargo run -p rustamp-ui --example vis_modes  -- assets/skins/base-2.91.wsz out/
 cargo run -p rustamp --example dump_tray_icon -- out/
 ```
@@ -455,29 +494,37 @@ Being straight about the gaps:
 - **A truncated module may be refused** where a more forgiving player would
   load it with a shortened sample. One file in the 85-module test set hits
   this.
-- **Global media keys are not bound.**
 - **Tags are edited one file at a time**, and File Info shows no album art.
+
+---
+
+## Contributing
+
+Bug reports and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and lint, and
+[CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ---
 
 ## Licensing
 
-RustAmp's own code is MIT.
+RustAmp's own code is [MIT](LICENSE).
 
-`assets/skins/base-2.91.wsz` is Nullsoft's stock Winamp 2.91 skin, included so
-the player looks right out of the box; it is compiled into the binary as the
-default skin, with the WINAMP lettering in its title bars repainted as
-RUSTAMP when it loads (see `crates/rustamp-skin/src/rebrand.rs`; the `.wsz`
-file itself is unchanged). It is not covered by RustAmp's licence, and the other `.wsz`
-files under `assets/skins` and `reference/skins` are third-party skins included
-for testing. If you are redistributing RustAmp commercially, replace the
-bundled skin with one you have the rights to.
+The assets it ships are not, and each has its own terms:
 
-`assets/fonts/LiberationSans-Regular.ttf`, compiled in for File Info and the
-tag editor, is Liberation Sans under the **SIL Open Font License 1.1**, which
-allows embedding in any software provided the licence travels with it. The
-build scripts put it beside the program as `LICENSE-LiberationSans.txt`. See
-[`assets/fonts/README.md`](assets/fonts/README.md).
+- **Skins** — `assets/skins/base-2.91.wsz` is Nullsoft's stock Winamp 2.91
+  skin, compiled in as the default so the player looks right out of the box.
+  RustAmp repaints its WINAMP title lettering as RUSTAMP when it loads; the file
+  itself is unchanged. The other `.wsz` files are classic third-party skins.
+  None are covered by RustAmp's licence; authors and terms are in
+  [`assets/skins/README.md`](assets/skins/README.md). If you redistribute
+  RustAmp commercially, replace the default skin with one you have the rights
+  to.
+- **Font** — Liberation Sans, compiled in for File Info and the tag editor,
+  under the SIL Open Font License 1.1. The build scripts put its licence beside
+  the program. See [`assets/fonts/README.md`](assets/fonts/README.md).
+- **SoundFont** — TimGM6mb, GPL v2, shipped beside the program rather than
+  linked into it. See [`assets/soundfont/README.md`](assets/soundfont/README.md).
 
-Winamp is a trademark of its owner. This project is not affiliated with or
-endorsed by them.
+Winamp is a trademark of its owner. RustAmp is not affiliated with or endorsed
+by them.
